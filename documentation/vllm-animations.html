@@ -1,0 +1,2761 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vLLM 動畫圖解</title>
+<meta name="claude:search" content="vLLM 推論引擎的動畫圖解：以逐步播放的示意圖說明行程架構、請求生命週期、排程與 KV cache、模型執行層、sleep mode 與啟動加速、TP／PP／DP／EP／CP 平行化、投機解碼、KV offload 與 PD 分離、結構化輸出、IndexCache、LoRA 與多模態。每個場景都能播放、暫停、逐步切換，並標出相關功能的首發版本。屬於互動式技術講解、動態架構圖。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE   work: a precise engineering explainer, calm and exact
+   IDEA    a datasheet of live schematics: every mechanism drawn as a timing/flow diagram that plays step by step
+   PICTURE per scene one large animated SVG schematic (processes, KV blocks, GPUs, tokens) beside its numbered step strip
+   COLOUR  white ground, black ink, cobalt #1240e0 title strip and active path, pale #eef2ff zones, orange-red for evict/reject; night #0a0d18
+   TYPE    Space Grotesk 600 for titles and figures, Inter + Noto Sans TC for text
+   LAYOUT  cobalt strip with chapter links; each scene = sticky schematic + controls left, step list right; below 900px schematic, controls, steps */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e6eaf6);--mute:light-dark(#566079,#9aa4c0);
+--line:light-dark(#c9d1e4,#2b3558);--card:light-dark(#ffffff,#10162a);--zone:light-dark(#eef2ff,#111a33);
+--cob:light-dark(#1240e0,#6d8bff);--strip:light-dark(#1240e0,#0f2a9e);
+--zA:light-dark(#eef2ff,#121b3a);--zB:light-dark(#fff2e3,#2a1c0d);--zC:light-dark(#e8f5ef,#0e2620);
+--r1:light-dark(#1240e0,#6d8bff);--r2:light-dark(#d9600b,#ff9c52);--r3:light-dark(#0b8a96,#3fd0dc);--r4:light-dark(#9c2f98,#e483dd);
+--hot:light-dark(#e0204b,#ff5b7c);--ok:light-dark(#178a3d,#47d27a);--warn:light-dark(#b77700,#ffc14d);--grey:light-dark(#8a93a8,#6b7592)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.1;text-wrap:balance;margin:0}
+a{color:var(--cob)}
+code{font:.88em/1.4 "JetBrains Mono",ui-monospace,Consolas,monospace;background:var(--zone);padding:.08em .32em;border-radius:4px;overflow-wrap:break-word}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.strip{background:var(--strip);color:#fff;padding:18px 0 14px}
+.strip h1{font-size:clamp(28px,3.6vw,40px)}
+.strip p{margin:6px 0 0;max-width:80ch;color:#dfe6ff}
+.strip a{color:#fff}
+.toc{position:relative;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.toc .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
+.toc a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:6px;white-space:nowrap}
+.toc a:hover,.toc a:focus-visible{background:var(--zone);outline:none}
+@media(min-width:900px){.toc{position:sticky;top:0}}
+.chap{padding:clamp(22px,3vw,40px) 0 0}
+.chap h2{font-size:clamp(28px,3.4vw,38px)}
+.chap>.wrap>p{margin:8px 0 0;max-width:72ch;color:var(--mute)}
+.scene{padding:16px 0 28px;border-bottom:1px solid var(--line)}
+.scene h3{font-size:clamp(21px,2.4vw,26px)}
+.scene .lead{margin:6px 0 14px;max-width:78ch;color:var(--mute)}
+.lead code{white-space:nowrap}
+.sb{display:grid;grid-template-columns:minmax(0,1fr);gap:18px 26px}
+@media(min-width:900px){.sb{grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}.stagecol{position:sticky;top:64px}}
+.stage{background:var(--zone);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.stage svg{display:block;width:100%;height:auto}
+@media(max-width:640px){.stage svg{min-width:600px}}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.ctrl button{width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:grid;place-items:center;cursor:pointer}
+.ctrl button:hover{border-color:var(--cob)}
+.ctrl button:focus-visible{outline:2px solid var(--cob);outline-offset:2px}
+.ctrl button.pp{background:var(--cob);border-color:var(--cob);color:#fff}
+.ctrl svg{width:18px;height:18px}
+.ctrl .cnt{font:600 15px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums;margin-left:4px;white-space:nowrap}
+.ctrl .dots{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.ctrl .dots i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.ctrl .dots i.on{background:var(--cob)}
+.vers{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0;padding:0}
+.vers li{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--card)}
+.vers b{font-family:"Space Grotesk",sans-serif;color:var(--cob);white-space:nowrap}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:4px;counter-reset:s}
+.steps li{counter-increment:s}
+.steps button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:30px minmax(0,1fr);gap:2px 10px;width:100%;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--mute)}
+.steps button::before{content:counter(s);grid-row:span 2;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font:600 13px/1 "Space Grotesk",sans-serif;color:var(--mute)}
+.steps b{color:var(--ink);font-weight:600;font-size:15.5px}
+.steps span{font-size:15px;line-height:1.55}
+.steps button:hover{background:var(--zone)}
+.steps button:focus-visible{outline:2px solid var(--cob)}
+.steps li.on button{background:var(--zone);color:var(--ink)}
+.steps li.on button::before{background:var(--cob);border-color:var(--cob);color:#fff}
+.steps li.done button::before{border-color:var(--cob);color:var(--cob)}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+footer{padding:28px 0 40px;color:var(--mute);font-size:14px}
+/* schematic primitives */
+.vx text{font-family:Inter,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;fill:var(--ink);font-size:14px;dominant-baseline:central}
+.vx .t-mute{fill:var(--mute)}
+.vx .t-b{font-weight:600}
+.vx .t-k{font-family:"Space Grotesk",sans-serif;font-weight:600}
+.vx .tw{transition:transform .8s cubic-bezier(.45,0,.2,1),opacity .5s ease}
+.vx .b>rect,.vx .b>circle{transition:fill .45s,stroke .45s,stroke-width .3s;stroke-width:1.5}
+.vx .b.n>rect,.vx .b.n>circle{fill:var(--card);stroke:var(--line)}
+.vx .b.t>rect,.vx .b.t>circle{fill:color-mix(in srgb,var(--c,var(--cob)) 16%,var(--card));stroke:var(--c,var(--cob))}
+.vx .b.s>rect,.vx .b.s>circle{fill:var(--c,var(--cob));stroke:var(--c,var(--cob))}
+.vx .b.s>text{fill:#fff}
+.vx .b.g>rect{fill:none;stroke:var(--line);stroke-dasharray:4 3}
+.vx .b.hl>rect,.vx .b.hl>circle{stroke:var(--cob);stroke-width:3}
+.vx .b>text{transition:fill .45s}
+.vx .zone>rect{stroke:none}
+.vx .zone.zA>rect{fill:var(--zA)}.vx .zone.zB>rect{fill:var(--zB)}.vx .zone.zC>rect{fill:var(--zC)}.vx .zone.zN>rect{fill:var(--card)}
+.vx .ar{fill:none;stroke:var(--grey);stroke-width:1.6;transition:stroke .4s,stroke-width .3s,opacity .5s}
+.vx .ar.on{stroke:var(--cob);stroke-width:2.6}
+.vx .ar.hot{stroke:var(--hot);stroke-width:2.6}
+.vx .ar.ok{stroke:var(--ok);stroke-width:2.6}
+.vx .ar.dash{stroke-dasharray:5 4}
+.vx .ar.flow{stroke-dasharray:7 6;animation:vxflow .7s linear infinite}
+@keyframes vxflow{to{stroke-dashoffset:-13}}
+.vx .bar>.fl{transform-box:fill-box;transform-origin:0 50%;transition:transform .8s cubic-bezier(.45,0,.2,1),fill .4s}
+.vx .bar>.tr{fill:var(--card);stroke:var(--line)}
+.vx .pz{transform-box:fill-box;transform-origin:50% 50%}
+.vx.instant *,.vx.instant{transition:none!important;animation:none!important}
+.vx .lbl{paint-order:stroke;stroke:var(--zone);stroke-width:4px;stroke-linejoin:round}
+@media(prefers-reduced-motion:reduce){.vx *{transition-duration:.01s!important;animation:none!important}}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<marker id="vxah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--grey)"/></marker>
+<marker id="vxahOn" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--cob)"/></marker>
+<marker id="vxahHot" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--hot)"/></marker>
+<marker id="vxahOk" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ok)"/></marker>
+</defs></svg>
+<header class="strip"><div class="wrap">
+<h1>vLLM 動畫圖解</h1>
+<p>把 vLLM 的核心機制畫成逐步播放的示意圖：點右側任一步可跳轉，捲到場景時自動播放一次。圖中數量與比例皆為示意，版本為首發正式版；完整說明見〈<a href="vllm-architecture.html">vLLM 架構全解與 Feature × Release 盤點</a>〉。</p>
+</div></header>
+<nav class="toc" aria-label="章節"><div class="wrap" id="toc"></div></nav>
+<main id="main"></main>
+<footer><div class="wrap">依 vLLM main @ 0af4466（2026-12-09）的程式碼繪製；最新正式版為 v0.35.0。示意圖省略了錯誤處理與少數分支，細節以文件與原始碼為準。</div></footer>
+<script>
+/* Scene engine: chapters -> scenes -> cumulative steps rendered into an SVG schematic. */
+const VA = (() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const chapters = [];
+  const warns = [];
+  function chapter(id, title, lead) { chapters.push({ id, title, lead, scenes: [] }); }
+  function add(def) { const ch = chapters.find(c => c.id === def.ch) || chapters[chapters.length - 1]; def.chObj = ch; ch.scenes.push(def); }
+  function mk(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    if (attrs) for (const k in attrs) { const v = attrs[k]; if (v != null && v !== false) e.setAttribute(k, v); }
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function measure(s, size) {
+    let w = 0;
+    for (const ch of String(s)) {
+      const c = ch.codePointAt(0);
+      w += c > 0x2e80 ? 1 : /[A-Z0-9_]/.test(ch) ? 0.64 : ch === ' ' ? 0.3 : 0.56;
+    }
+    return w * size;
+  }
+  function setText(t, str, lh) {
+    t.textContent = '';
+    const lines = String(str).split('\n');
+    if (lines.length === 1) { t.textContent = lines[0]; return; }
+    const x = t.getAttribute('x') || 0;
+    lines.forEach((ln, i) => { const s = mk('tspan', { x, dy: i === 0 ? -(lines.length - 1) / 2 * lh : lh }, t); s.textContent = ln; });
+  }
+  const mid = pts => {
+    let best = 0, bi = 0;
+    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (d > best) { best = d; bi = i; } }
+    return [(pts[bi][0] + pts[bi - 1][0]) / 2, (pts[bi][1] + pts[bi - 1][1]) / 2];
+  };
+  const HEAD = { '': 'url(#vxah)', on: 'url(#vxahOn)', hot: 'url(#vxahHot)', ok: 'url(#vxahOk)' };
+
+  class Stage {
+    constructor(svg, root, W, H) { this.svg = svg; this.root = root; this.W = W; this.H = H; this.el = {}; this.instant = true; this.timers = []; this.anims = []; this.hls = new Set(); }
+    $(x) { return typeof x === 'string' ? this.el[x] : x; }
+    _p(o) { return o && o.parent ? this.$(o.parent) : this.root; }
+    _reg(id, e) { if (id) { if (this.el[id]) warns.push('duplicate id ' + id); this.el[id] = e; } return e; }
+    _xy(e, x, y) { e._x = x; e._y = y; e.style.transform = `translate(${x}px,${y}px)`; }
+    group(id, x = 0, y = 0, o = {}) { const g = mk('g', { class: 'tw' }, this._p(o)); this._xy(g, x, y); if (o.op != null) g.style.opacity = o.op; return this._reg(id, g); }
+    zone(id, x, y, w, h, label, cls = 'zA', o = {}) {
+      const g = mk('g', { class: 'zone tw ' + cls }, this._p(o)); this._xy(g, x, y);
+      mk('rect', { width: w, height: h, rx: o.rx ?? 10 }, g);
+      if (label) {
+        const t = mk('text', { x: o.lx ?? 12, y: o.ly ?? 16, 'text-anchor': o.anchor || 'start', class: 't-b ' + (o.lcls || 't-mute') }, g);
+        t.style.fontSize = (o.size || 13) + 'px'; setText(t, label, 16); g.txt = t;
+      }
+      if (o.op != null) g.style.opacity = o.op;
+      return this._reg(id, g);
+    }
+    box(id, x, y, w, h, label, o = {}) {
+      const g = mk('g', { class: 'b tw ' + (o.v || 'n') + (o.cls ? ' ' + o.cls : '') }, this._p(o));
+      this._xy(g, x, y); g._w = w; g._h = h;
+      if (o.c) g.style.setProperty('--c', `var(--${o.c})`);
+      if (o.circle) mk('circle', { cx: w / 2, cy: h / 2, r: Math.min(w, h) / 2 }, g);
+      else mk('rect', { width: w, height: h, rx: o.rx ?? 6 }, g);
+      const t = mk('text', { x: o.tx ?? w / 2, y: o.ty ?? h / 2, 'text-anchor': o.anchor || 'middle', class: o.tcls || '' }, g);
+      if (o.size) t.style.fontSize = o.size + 'px';
+      setText(t, label ?? '', o.lh || (o.size || 14) * 1.25);
+      g.txt = t;
+      if (o.op != null) g.style.opacity = o.op;
+      return this._reg(id, g);
+    }
+    chip(id, x, y, label, o = {}) {
+      const size = o.size || 12.5, w = o.w || Math.max(26, measure(label, size) + 18), h = o.h || 24;
+      const g = this.box(id, 0, 0, w, h, label, { v: o.v || 's', c: o.c || 'cob', size, rx: o.rx ?? h / 2, parent: o.parent, tcls: 't-b', op: o.op });
+      g._cx = true; g._ox = w / 2; g._oy = h / 2; g._fixw = !!o.w; this._xy(g, x - w / 2, y - h / 2);
+      return g;
+    }
+    text(id, x, y, str, o = {}) {
+      const g = mk('g', { class: 'tw' }, this._p(o)); this._xy(g, x, y);
+      const t = mk('text', { x: 0, y: 0, 'text-anchor': o.anchor || 'start', class: (o.cls || '') + (o.halo ? ' lbl' : '') }, g);
+      if (o.size) t.style.fontSize = o.size + 'px';
+      if (o.c) t.style.fill = `var(--${o.c})`;
+      setText(t, str, o.lh || (o.size || 14) * 1.3); g.txt = t;
+      if (o.op != null) g.style.opacity = o.op;
+      return this._reg(id, g);
+    }
+    arrow(id, pts, o = {}) {
+      const d = 'M' + pts.map(p => p.join(',')).join(' L');
+      const p = mk('path', { d, class: 'ar' + (o.cls ? ' ' + o.cls : ''), 'marker-end': o.head === false ? null : HEAD[''] }, this._p(o));
+      p._head = o.head !== false;
+      if (o.op != null) p.style.opacity = o.op;
+      this._reg(id, p);
+      if (o.label) {
+        const [lx, ly] = o.at || mid(pts);
+        this.text(id + '_l', lx, ly, o.label, { anchor: o.anchor || 'middle', size: o.size || 12, cls: 't-mute', halo: true, op: o.op, parent: o.parent });
+        p._lbl = id + '_l';
+      }
+      return p;
+    }
+    bar(id, x, y, w, h, o = {}) {
+      const g = mk('g', { class: 'bar tw' }, this._p(o)); this._xy(g, x, y);
+      if (o.track !== false) mk('rect', { class: 'tr', width: w, height: h, rx: o.rx ?? 3 }, g);
+      const f = mk('rect', { class: 'fl', width: w, height: h, rx: o.rx ?? 3 }, g);
+      f.style.fill = `var(--${o.c || 'cob'})`; f.style.transform = `scaleX(${o.f ?? 0})`; g.fl = f;
+      if (o.op != null) g.style.opacity = o.op;
+      return this._reg(id, g);
+    }
+    // ---- state setters (instant while replaying earlier steps, animated for the current step) ----
+    each(x, fn) { (Array.isArray(x) ? x : [x]).forEach(i => { const e = this.$(i); if (e) fn(e); else warns.push('missing ' + i); }); }
+    show(x, on = true) { this.each(x, e => { const v = on === true ? 1 : on === false ? 0 : on; e.style.opacity = v; if (e._lbl) this.el[e._lbl].style.opacity = v; }); }
+    hide(x) { this.show(x, false); }
+    dim(x, on = true) { this.show(x, on ? 0.25 : 1); }
+    at(x, px, py) { this.each(x, e => this._xy(e, e._cx ? px - e._ox : px, e._cx ? py - e._oy : py)); }
+    shift(x, dx, dy) { this.each(x, e => this._xy(e, e._x + dx, e._y + dy)); }
+    color(x, c) { this.each(x, e => e.style.setProperty('--c', `var(--${c})`)); }
+    v(x, variant) { this.each(x, e => { e.classList.remove('n', 't', 's', 'g'); e.classList.add(variant); }); }
+    paint(x, variant, c) { this.v(x, variant); if (c) this.color(x, c); }
+    on(x, state = true) {
+      this.each(x, e => {
+        if (e.tagName === 'path') {
+          const s = state === true ? 'on' : state || '';
+          e.classList.remove('on', 'hot', 'ok'); if (s) e.classList.add(s);
+          if (e._head) e.setAttribute('marker-end', HEAD[s] || HEAD['']);
+        } else e.classList.toggle('hl', !!state);
+      });
+    }
+    hl(list) { for (const e of this.hls) e.classList.remove('hl'); this.hls.clear(); this.each(list || [], e => { e.classList.add('hl'); this.hls.add(e); }); }
+    label(x, str) {
+      this.each(x, e => {
+        const t = e.txt || e; const fs = parseFloat(t.style.fontSize) || 14; setText(t, str, fs * 1.25);
+        if (e._cx && !e._fixw) {
+          const r = e.querySelector('rect'), w = Math.max(26, measure(str, fs) + 18), cx = e._x + e._ox;
+          r.setAttribute('width', w); t.setAttribute('x', w / 2); e._ox = w / 2; this._xy(e, cx - w / 2, e._y);
+        }
+      });
+    }
+    fill(x, f) { this.each(x, e => { e.fl.style.transform = `scaleX(${f})`; }); }
+    barc(x, c) { this.each(x, e => { e.fl.style.fill = `var(--${c})`; }); }
+    move(x, pts, dur = 1000, delay = 0) {
+      this.each(x, e => {
+        const P = pts.map(p => e._cx ? [p[0] - e._ox, p[1] - e._oy] : p), last = P[P.length - 1];
+        if (this.instant || RM) { this._xy(e, last[0], last[1]); return; }
+        const all = [[e._x, e._y], ...P]; let tot = 0; const ds = [0];
+        for (let i = 1; i < all.length; i++) { tot += Math.hypot(all[i][0] - all[i - 1][0], all[i][1] - all[i - 1][1]); ds.push(tot); }
+        const frames = all.map((p, i) => ({ transform: `translate(${p[0]}px,${p[1]}px)`, offset: tot ? ds[i] / tot : i / (all.length - 1) }));
+        e.style.transition = 'opacity .5s ease'; this._xy(e, last[0], last[1]);
+        const an = e.animate(frames, { duration: dur, delay, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'backwards' });
+        this.anims.push(an); an.onfinish = () => { e.style.transition = ''; };
+      });
+    }
+    ping(x, c = 'cob', delay = 0) {
+      if (this.instant || RM) return;
+      this.each(x, e => {
+        if (e._w == null) return;
+        const r = mk('rect', { x: e._x, y: e._y, width: e._w, height: e._h, rx: 8, class: 'pz' }, this.root);
+        r.style.fill = 'none'; r.style.stroke = `var(--${c})`; r.style.strokeWidth = 3; r.style.opacity = 0;
+        const an = r.animate([{ transform: 'scale(1)', opacity: 0.9 }, { transform: 'scale(1.16)', opacity: 0 }], { duration: 900, delay, easing: 'ease-out' });
+        this.anims.push(an); an.onfinish = () => r.remove();
+      });
+    }
+    flow(x, ms = 2600) { if (this.instant || RM) return; this.each(x, e => { e.classList.add('flow'); this.after(ms, () => e.classList.remove('flow')); }); }
+    after(ms, fn) { if (this.instant || RM) { fn(); return; } this.timers.push(setTimeout(() => { try { fn(); } catch (err) { console.error(err); } }, ms)); }
+    kill() { this.timers.forEach(clearTimeout); this.timers = []; this.anims.forEach(a => { try { a.cancel(); } catch (e) { } }); this.anims = []; }
+  }
+  return { chapter, add, chapters, Stage, mk, warns, RM, measure };
+})();
+
+VA.chapter('ch-arch', '架構與請求生命週期', 'vLLM 只剩 V1 引擎：API server 管文字，EngineCore 管排程與 KV cache 帳本，每張 GPU 一個 worker 跑 forward。');
+VA.chapter('ch-sched', '排程器與 KV cache', '每一步只有一個 token 預算。Chunked prefill、prefix caching、preemption 都是同一個排程迴圈的特例，KV cache 以固定大小的 block 管理。');
+VA.chapter('ch-exec', '模型執行層', 'Model Runner V2 是 v0.34.0 起唯一的 GPU runner：請求狀態常駐 GPU，每步在 GPU 上組輸入，再交給 CUDA graph 執行。');
+VA.chapter('ch-startup', 'Sleep mode 與快速啟動', '不重啟 server 就讓出 GPU 記憶體，以及縮短冷啟動與重啟時間的幾條路。');
+VA.chapter('ch-par', '平行化', 'rank 排列是 ExternalDP × DP × PP × PCP × TP；EP 與 DCP 重用既有的 rank，不另外佔 GPU。');
+VA.chapter('ch-spec', '投機解碼', '先用便宜的方法猜 K 個 token，再讓 target 模型一次 forward 驗證 K+1 個位置。');
+VA.chapter('ch-kv', 'KV connector、offload 與 PD 分離', 'KV 從外部進來或送出去都經過 KV connector；scheduler 只看到「外部 prefix 命中」，新增傳輸方式不必改排程邏輯。');
+VA.chapter('ch-so', '結構化輸出與 parser', 'EngineCore 編譯 grammar、算 bitmask，worker 在 sampling 前把不合法 token 的 logits 設成 −inf；串流輸出再由 parser 拆成思考、內容與 tool call。');
+VA.chapter('ch-attn', 'Attention 與模型層最佳化', 'DeepSeek Sparse Attention（DSA）家族的省成本手段：IndexCache 跨層重用 top-k，HiSparse 把主 KV 放到 host。');
+VA.chapter('ch-model', 'LoRA 與多模態', '同一個 base model 在同一批次混跑多個 adapter；多模態輸入的前處理結果與 encoder 輸出各有一層快取。');
+
+VA.add({
+  ch: 'ch-arch', id: 'arch', h: 440,
+  title: '四種行程如何分工',
+  lead: '以 <code>vllm serve -tp 4</code> 為例，看請求怎麼在 API server、EngineCore 與 GPU worker 之間傳遞；最後換成 <code>-tp 2 -dp 4</code>，看行程數怎麼長出來。',
+  alt: 'API server、EngineCore、GPU worker 三層行程：請求經 ZMQ 往下送，EngineCore 以 shared memory 廣播給 worker，結果再往上回到 client',
+  ver: [['V1 引擎成為預設', 'v0.8.0'], ['--api-server-count', 'v0.9.1'], ['MRV2 成為唯一 GPU runner', 'v0.34.0']],
+  build(S) {
+    S.zone('zA', 10, 10, 780, 112, 'API server 行程', 'zA');
+    S.zone('zB', 10, 150, 780, 112, 'EngineCore 行程', 'zB');
+    S.zone('zC', 10, 290, 780, 140, 'GPU worker 行程（每張 GPU 一個）', 'zC', { ly: 124 });
+    S.text('count', 778, 28, '1 + 1 + 4 = 6 個行程', { anchor: 'end', cls: 't-k', size: 15 });
+    // layout A: -tp 4
+    const A = S.group('A');
+    S.box('cli', 28, 46, 92, 56, 'Client', { v: 'g', parent: A });
+    S.arrow('a_http', [[120, 74], [298, 74]], { label: 'HTTP', at: [209, 62], parent: A });
+    S.box('api0', 300, 40, 200, 64, 'API server\nrender／detokenize', { parent: A });
+    S.arrow('a_zmq', [[370, 104], [370, 178]], { label: 'ZMQ + msgpack', at: [362, 141], anchor: 'end', parent: A });
+    S.arrow('a_ret', [[430, 180], [430, 106]], { label: 'EngineCoreOutputs', at: [438, 141], anchor: 'start', parent: A });
+    S.box('ec0', 300, 180, 200, 64, 'EngineCore\nScheduler、KV 帳本', { parent: A });
+    S.arrow('a_mqs', [[400, 244], [400, 300]], { head: false, label: 'SchedulerOutput 寫進 shm MessageQueue', at: [408, 276], anchor: 'start', parent: A });
+    S.arrow('a_mqb', [[135, 300], [690, 300]], { head: false, parent: A });
+    for (let i = 0; i < 4; i++) {
+      const cx = 135 + i * 185;
+      S.arrow('a_mq' + i, [[cx, 300], [cx, 319]], { parent: A });
+      S.box('w' + i, cx - 75, 320, 150, 56, `GPU ${i}\nTP rank ${i}`, { parent: A });
+    }
+    S.arrow('a_out', [[96, 320], [96, 212], [298, 212]], { cls: 'dash', label: 'ModelRunnerOutput', at: [104, 268], anchor: 'start', parent: A });
+    S.chip('pk', 74, 74, 'JSON', { op: 0, parent: A });
+    for (let i = 0; i < 4; i++) S.chip('so' + i, 400, 272, 'SchedulerOutput', { op: 0, parent: A });
+    S.chip('mo', 96, 330, 'ModelRunnerOutput', { op: 0, parent: A });
+    S.chip('out', 430, 180, 'EngineCoreOutputs', { op: 0, parent: A });
+    // layout B: -tp 2 -dp 4
+    const B = S.group('B', 0, 0, { op: 0 });
+    const cx = c => 24 + c * 164;
+    for (let a = 0; a < 4; a++) for (let e = 0; e < 4; e++) S.arrow(`m${a}${e}`, [[cx(a) + 70, 96], [cx(e) + 70, 182]], { head: false, op: 0.5, parent: B });
+    for (let c = 0; c < 4; c++) {
+      S.box('bapi' + c, cx(c), 44, 140, 52, `API server ${c}`, { parent: B, size: 13 });
+      S.box('bec' + c, cx(c), 182, 140, 52, `EngineCore ${c}\nDP rank ${c}`, { parent: B, size: 13 });
+      for (let j = 0; j < 2; j++) {
+        S.arrow(`bq${c}${j}`, [[cx(c) + 70, 234], [cx(c) + 32 + j * 75, 329]], { parent: B });
+        S.box(`bw${c}${j}`, cx(c) + j * 75, 330, 65, 50, `GPU ${2 * c + j}`, { parent: B, size: 13 });
+      }
+    }
+    S.box('coord', 676, 182, 104, 52, 'DP\ncoordinator', { parent: B, size: 13, v: 't', c: 'r2' });
+  },
+  steps: [
+    { t: '一台機器、vllm serve -tp 4', d: '1 個 API server、1 個 EngineCore、每張 GPU 一個 worker，共 6 個行程。API server 管文字，EngineCore 管排程與 KV cache 帳本，worker 只做 forward。' },
+    {
+      t: 'HTTP 進入 API server', d: 'FastAPI 收下請求，Renderer 套 chat template、tokenize，多模態輸入也在這裡前處理。',
+      do(S) { S.show('pk'); S.on('a_http'); S.hl(['api0']); S.move('pk', [[290, 74], [400, 104]], 1100); S.after(1150, () => S.label('pk', 'token ids')); }
+    },
+    {
+      t: 'ZMQ + msgpack 送進 EngineCore', d: '包成 <code>EngineCoreRequest</code>，以 msgpack 編碼後經 ZMQ socket 送出。EngineCore 是獨立行程，排程迴圈不受 API server 的 GIL 拖累。',
+      do(S) { S.on('a_http', false); S.on('a_zmq'); S.label('pk', 'EngineCoreRequest'); S.hl(['ec0']); S.move('pk', [[370, 110], [370, 172], [400, 244]], 1100); }
+    },
+    {
+      t: '排程結果以 shared memory 廣播', d: 'Scheduler 產生 <code>SchedulerOutput</code>，MultiprocExecutor 寫進 shm <code>MessageQueue</code> 一次，4 個 worker 同時讀取，不必逐一序列化。',
+      ms: 1800,
+      do(S) {
+        S.hide('pk'); S.on('a_zmq', false);
+        S.on(['a_mqs', 'a_mqb', 'a_mq0', 'a_mq1', 'a_mq2', 'a_mq3']); S.flow(['a_mqs', 'a_mqb']);
+        for (let i = 0; i < 4; i++) { S.show('so' + i); S.move('so' + i, [[400, 300], [135 + i * 185, 300], [135 + i * 185, 320]], 1300); }
+      }
+    },
+    {
+      t: '各 GPU 跑自己那份 forward', d: '4 張 GPU 依 TP 切分權重，一起完成 forward 與 sampling；只有 output rank（最後一個 PP stage 的 TP rank 0）把 <code>ModelRunnerOutput</code> 回傳。',
+      ms: 1800,
+      do(S) {
+        S.on(['a_mqs', 'a_mqb', 'a_mq0', 'a_mq1', 'a_mq2', 'a_mq3'], false);
+        S.hl(['w0', 'w1', 'w2', 'w3']); S.ping(['w0', 'w1', 'w2', 'w3']);
+        S.after(700, () => { S.hide(['so0', 'so1', 'so2', 'so3']); S.show('mo'); S.on('a_out'); S.move('mo', [[96, 212], [200, 212]], 1000); });
+      }
+    },
+    {
+      t: '新 token 回到 API server 串流', d: 'EngineCore 更新請求狀態，把 <code>EngineCoreOutputs</code> 經 ZMQ 送回；API server 增量 detokenize，以 SSE 推給 client。每生成一個 token 就重複一次第 3～5 步。',
+      ms: 2200,
+      do(S) {
+        S.hide('mo'); S.on('a_out', false); S.hl(['ec0', 'api0']);
+        S.show('out'); S.on('a_ret'); S.move('out', [[430, 172], [430, 112]], 900);
+        S.after(1000, () => { S.label('out', 'SSE chunk'); S.on('a_http'); S.move('out', [[300, 74], [130, 74], [74, 102]], 1000); });
+      }
+    },
+    {
+      t: '換成 -tp 2 -dp 4', d: '每個 DP rank 是獨立的 EngineCore，各帶 2 張 GPU。API server 預設也變成 4 個，與所有 engine 多對多相連；DP > 1 再加 1 個 DP coordinator 彙整負載，共 4 + 4 + 8 + 1 = 17 個行程。',
+      do(S) { S.hl([]); S.hide('A'); S.show('B'); S.label('count', '4 + 4 + 8 + 1 = 17 個行程'); }
+    }
+  ]
+});
+
+{
+  // [column, band, name, chip label after arriving]
+  const ST = [
+    [0, 'A', 'HTTP 進入', 'JSON'], [1, 'A', 'Render', 'token ids'], [2, 'A', '組參數', '+ SamplingParams'], [3, 'A', '送進引擎', 'EngineCoreRequest'],
+    [3, 'B', '收件', 'Request'], [4, 'B', '排程', 'SchedulerOutput'], [5, 'B', '派工', 'SchedulerOutput'],
+    [5, 'C', '更新批次', 'input_ids'], [6, 'C', 'Forward', 'hidden states'], [7, 'C', 'Sampling', 'token'],
+    [7, 'B', '更新狀態', 'EngineCoreOutputs'], [7, 'A', 'Detokenize', 'SSE chunk'], [8, 'A', '結束', 'finished=True']
+  ];
+  const BY = { A: 40, B: 180, C: 320 }, X = c => 12 + c * 87, CX = c => X(c) + 40;
+  const park = i => [CX(ST[i][0]), BY[ST[i][1]] + 60];
+  const go = i => S => {
+    if (i > 0) { S.paint('st' + (i - 1), 't', 'cob'); S.on('e' + i); }
+    S.paint('st' + i, 's', 'cob');
+    S.move('pk', [park(i)], 1000);
+    S.after(1050, () => S.label('pk', ST[i][3]));
+    if (i === 10) S.show('loop');
+  };
+  const T = [
+    ['HTTP 進入', '<code>vllm serve</code> 的 FastAPI app 把 <code>POST /v1/chat/completions</code> 交給 <code>OpenAIServingChat.create_chat_completion</code>。'],
+    ['Render', '<code>OnlineRenderer.render_chat</code> 套 chat template、tokenize、處理多模態（含 processor cache），並依 <code>--tool-call-parser</code>、<code>--reasoning-parser</code> 建立 parser。'],
+    ['組參數', '<code>to_sampling_params()</code> 算出 <code>max_tokens</code> 等；請求可帶 <code>priority</code>、LoRA，router 也能用 header 指定 <code>data_parallel_rank</code>。'],
+    ['送進引擎', '<code>AsyncLLM.add_request</code>：<code>InputProcessor</code> 包成 <code>EngineCoreRequest</code>，<code>OutputProcessor</code> 建 detokenizer 與輸出 queue，msgpack 編碼後經 ZMQ 送出；DP > 1 時先挑負載最低的 engine。'],
+    ['收件', 'EngineCore 的 input socket 執行緒解碼後放進 <code>input_queue</code>；busy loop 轉成 <code>Request</code>、算 prefix cache 的 block hash，交給 <code>Scheduler.add_request</code> 排進 waiting。'],
+    ['排程', '<code>Scheduler.schedule()</code> 先排 running 再排 waiting：查 prefix cache、問 KV connector 有無外部命中、<code>allocate_slots</code> 配 block，不夠就 preempt，產出 <code>SchedulerOutput</code>。'],
+    ['派工', '<code>execute_model(non_block=True)</code> 經 shm <code>MessageQueue</code> 廣播給所有 worker；scheduler 同時算 structured output 的 grammar bitmask，再呼叫 <code>sample_tokens</code>。'],
+    ['更新批次', '<code>GPUModelRunner.execute_model</code> 增刪請求，<code>StagedWriteTensor</code> 只寫 block table 的差異，Triton kernel 在 GPU 上組 <code>input_ids</code>、<code>positions</code>、<code>slot_mapping</code>。'],
+    ['Forward', '決定 CUDA graph 模式、呼叫 KV connector 的 <code>pre_forward</code>，再跑 full graph、piecewise graph 或 eager；attention 把新 KV 寫進 paged KV cache。'],
+    ['Sampling', '套 grammar bitmask 後由 Triton <code>Sampler</code> 取樣（有 draft 時走 <code>RejectionSampler</code>）；speculator 提出下一步的 draft，結果以 <code>AsyncOutput</code> 非同步拷回 CPU。'],
+    ['更新狀態', '<code>update_from_output</code> 附加新 token、推進 grammar、檢查 stop token 與 <code>max_tokens</code>、釋放完成請求的 block，再經 ZMQ 送回 API server。之後每個新 token 都重複第 6～11 站。'],
+    ['Detokenize 與串流', '<code>OutputProcessor.process_outputs</code> 增量 detokenize、比對 stop string（命中就回頭 abort 引擎端）、算 logprobs；<code>chat_completion_stream_generator</code> 經 reasoning／tool parser 轉成 SSE chunk。'],
+    ['結束', '最後一個輸出帶 <code>finished=True</code>。client 中途斷線時，<code>generate()</code> 被 cancel，觸發 abort 回收引擎端資源。']
+  ];
+  VA.add({
+    ch: 'ch-arch', id: 'lifecycle', h: 412,
+    title: '一個 chat completion 請求走過的 13 站',
+    lead: '以串流的 <code>POST /v1/chat/completions</code> 為例。圖中的小標籤是資料在每一站的樣子；每一站都對應一個可以照順序讀的函式。',
+    alt: '請求依序經過 API server 的 4 站、EngineCore 的 3 站、GPU worker 的 3 站，再經 EngineCore 與 API server 回到 client',
+    ver: [['Async scheduling', 'v0.10.0', '，v0.14.0 起預設'], ['Renderer 層', 'v0.15.0'], ['統一 Parser', 'v0.16.0']],
+    build(S) {
+      S.zone('zA', 6, 10, 788, 112, 'API server', 'zA');
+      S.zone('zB', 6, 150, 788, 112, 'EngineCore', 'zB');
+      S.zone('zC', 6, 290, 788, 112, 'GPU worker', 'zC');
+      for (let i = 1; i < ST.length; i++) {
+        const [c0, b0] = ST[i - 1], [c1, b1] = ST[i];
+        let pts;
+        if (b0 === b1) pts = [[X(c0) + 80, BY[b0] + 30], [X(c1) - 2, BY[b1] + 30]];
+        else if (BY[b1] > BY[b0]) pts = [[CX(c0), BY[b0] + 60], [CX(c1), BY[b1] - 2]];
+        else pts = [[CX(c0), BY[b0]], [CX(c1), BY[b1] + 62]];
+        const lab = { 4: ['ZMQ + msgpack', 140], 7: ['shm MessageQueue', 280], 10: ['ModelRunnerOutput', 280], 11: ['ZMQ', 140] }[i];
+        S.arrow('e' + i, pts, lab ? { label: lab[0], at: [CX(c1) + 8, lab[1]], anchor: 'start' } : {});
+      }
+      S.arrow('loop', [[640, 180], [640, 166], [400, 166], [400, 178]], { cls: 'dash', label: '每個新 token 重複 6～11', at: [520, 166], op: 0 });
+      ST.forEach(([c, b, name], i) => S.box('st' + i, X(c), BY[b], 80, 60, `${i + 1}\n${name}`, { size: 12.5 }));
+      S.chip('pk', ...park(0), ST[0][3]);
+    },
+    steps: T.map(([t, d], i) => ({ t, d, ms: 1300, do: go(i) }))
+  });
+}
+
+{
+  const tx = t => 150 + t * 40;
+  // [id, lane, t0, t1, label, kind]
+  const SYNC = [
+    ['sS1', 'c', 0, 1, '排1', 'cpu'], ['sU1', 'c', 4, 5, '更新1', 'cpu'], ['sS2', 'c', 5, 6, '排2', 'cpu'],
+    ['sU2', 'c', 9, 10, '更新2', 'cpu'], ['sS3', 'c', 10, 11, '排3', 'cpu'], ['sU3', 'c', 14, 15, '更新3', 'cpu'],
+    ['sI0', 'g', 0, 1, '閒置', 'idle'], ['sG1', 'g', 1, 4, 'forward 1', 'gpu'], ['sI1', 'g', 4, 6, '閒置', 'idle'],
+    ['sG2', 'g', 6, 9, 'forward 2', 'gpu'], ['sI2', 'g', 9, 11, '閒置', 'idle'], ['sG3', 'g', 11, 14, 'forward 3', 'gpu'],
+    ['sI3', 'g', 14, 15, '閒置', 'idle']
+  ];
+  const ASYNC = [
+    ['aS1', 'c', 0, 1, '排1', 'cpu'], ['aS2', 'c', 1, 2, '排2', 'cpu'], ['aU1', 'c', 4, 5, '更新1', 'cpu'], ['aS3', 'c', 5, 6, '排3', 'cpu'],
+    ['aU2', 'c', 7, 8, '更新2', 'cpu'], ['aS4', 'c', 8, 9, '排4', 'cpu'], ['aU3', 'c', 10, 11, '更新3', 'cpu'], ['aS5', 'c', 11, 12, '排5', 'cpu'],
+    ['aU4', 'c', 13, 14, '更新4', 'cpu'], ['aS6', 'c', 14, 15, '排6', 'cpu'],
+    ['aI0', 'g', 0, 1, '閒置', 'idle'], ['aG1', 'g', 1, 4, 'forward 1', 'gpu'], ['aG2', 'g', 4, 7, 'forward 2', 'gpu'],
+    ['aG3', 'g', 7, 10, 'forward 3', 'gpu'], ['aG4', 'g', 10, 13, 'forward 4', 'gpu'], ['aG5', 'g', 13, 15, 'forward 5', 'gpu']
+  ];
+  const LANE = { s: { c: 70, g: 114 }, a: { c: 250, g: 294 } };
+  function blocks(S, list, panel) {
+    for (const [id, lane, t0, t1, label, kind] of list) {
+      const o = kind === 'cpu' ? { v: 't', c: 'r2', size: 12 } : kind === 'gpu' ? { v: 's', c: 'cob', size: 12.5 } : { v: 'g', size: 12 };
+      const b = S.box(id, tx(t0) + 1, LANE[panel][lane], (t1 - t0) * 40 - 2, 30, label, o);
+      if (kind === 'idle') b.txt.style.fill = 'var(--hot)';
+    }
+  }
+  function playhead(S, id, y0, y1) {
+    const g = S.group(id, 150, 0, { op: 0 });
+    const l = VA.mk('line', { x1: 0, y1: y0, x2: 0, y2: y1 }, g);
+    l.style.stroke = 'var(--cob)'; l.style.strokeWidth = 2.5;
+  }
+  function sweep(S, id, pings) {
+    S.show(id); S.move(id, [[750, 0]], 3000);
+    for (const [t, el, how] of pings) S.after(t * 200, () => how(el));
+    S.after(3100, () => S.hide(id));
+  }
+  VA.add({
+    ch: 'ch-arch', id: 'async', h: 396,
+    title: 'Async scheduling：CPU 排下一步、GPU 跑這一步',
+    lead: '同樣 15 格時間（示意），比較關閉與開啟 async scheduling 時 EngineCore（CPU）與 worker（GPU）的時間線。橘色是 CPU 排程與處理輸出，藍色是 GPU 跑 forward 與 sampling。',
+    alt: '上下兩條時間線：同步模式的 GPU 每步之間都有閒置空檔，async scheduling 讓 CPU 在 GPU 跑第 N 步時先排第 N+1 步，GPU 連續忙碌',
+    ver: [['Async scheduling', 'v0.10.0', '，v0.14.0 起預設'], ['async_scheduling_depth 可調', 'v0.35.0'], ['MRV2 成為唯一 GPU runner', 'v0.34.0']],
+    build(S) {
+      S.zone('p1', 10, 10, 780, 165, '關閉 async scheduling（同步）', 'zN', { ly: 20, lcls: 't-b' });
+      S.zone('p2', 10, 190, 780, 165, 'Async scheduling（v0.14.0 起預設）', 'zN', { ly: 20, lcls: 't-b' });
+      for (const [p, y] of [['s', 0], ['a', 180]]) {
+        S.text(p + 'lc', 24, 85 + y, 'CPU：EngineCore', { size: 12, cls: 't-mute' });
+        S.text(p + 'lg', 24, 129 + y, 'GPU：worker', { size: 12, cls: 't-mute' });
+      }
+      blocks(S, SYNC, 's'); blocks(S, ASYNC, 'a');
+      S.text('p1r', 776, 30, '15 格完成 3 步', { anchor: 'end', size: 13, cls: 't-k', op: 0 });
+      S.text('p2r', 776, 210, '15 格完成 4 步多', { anchor: 'end', size: 13, cls: 't-k', c: 'cob', op: 0 });
+      S.arrow('ax', [[150, 380], [772, 380]], { label: '時間（示意，每格等長）', at: [460, 367] });
+      playhead(S, 'ph1', 62, 152); playhead(S, 'ph2', 242, 332);
+      S.text('ovl', 210, 341, '同時進行', { anchor: 'middle', size: 12, c: 'cob', cls: 't-b', op: 0 });
+      S.chip('ph', 212, 232, 'token 1 = placeholder', { c: 'r2', size: 12, op: 0 });
+      S.text('keep', 330, 341, '真正的 token id 留在 GPU，直接接進第 2 步', { anchor: 'start', size: 12, c: 'cob', op: 0 });
+      const inf = S.group('inf', 0, 0, { op: 0 });
+      const l = VA.mk('line', { x1: tx(5.5), y1: 244, x2: tx(5.5), y2: 330, class: 'ar dash' }, inf);
+      l.style.stroke = 'var(--cob)'; l.style.strokeWidth = 2;
+      S.text('infl', tx(5.5) + 8, 232, '此刻在途 2 步：GPU 上的第 2 步 + 排進佇列的第 3 步', { size: 12, c: 'cob', cls: 't-b', parent: inf });
+    },
+    steps: [
+      { t: '兩種排程節奏', d: '上面是關閉 async scheduling 的同步模式，下面是 v0.14.0 起的預設。兩條時間線用同樣的時間刻度，長度只是示意。' },
+      {
+        t: '同步模式：GPU 等 CPU', d: '每一步都要等 CPU 用 <code>update_from_output</code> 處理完上一步的輸出、排好下一步，GPU 才有事做，中間的空檔就是閒置。', ms: 3400,
+        do(S) { sweep(S, 'ph1', [[0, 'sI0', e => S.paint(e, 't', 'hot')], [4, 'sI1', e => S.paint(e, 't', 'hot')], [9, 'sI2', e => S.paint(e, 't', 'hot')], [14, 'sI3', e => S.paint(e, 't', 'hot')]]); }
+      },
+      {
+        t: 'Async：GPU 跑第 N 步時，CPU 先排第 N+1 步', d: 'EngineCore 改走 <code>step_with_batch_queue</code>：第 1 步一送出，CPU 立刻排第 2 步放進佇列，GPU 跑完第 1 步就直接接第 2 步。', ms: 3400,
+        do(S) { sweep(S, 'ph2', [[1, null, () => { S.hl(['aS2', 'aG1']); S.show('ovl'); }]]); }
+      },
+      {
+        t: '還沒回來的 token 先記成 placeholder', d: '排第 2 步時，第 1 步的 token 還在 GPU 上算。Scheduler 只把它記成 placeholder（<code>num_output_placeholders</code>），真正的 token id 留在 GPU，由 worker 直接接進下一步的輸入。',
+        do(S) { S.hide('ovl'); S.show(['ph', 'keep']); S.ping('aS2', 'r2'); }
+      },
+      {
+        t: 'GPU 不再閒置', d: 'CPU 處理第 N 步輸出、排第 N+2 步的時間，都藏在 GPU 跑第 N+1 步的時間裡。MRV2 全程不做 CPU↔GPU 同步，這個重疊才成立。',
+        do(S) { S.hl([]); S.hide(['ph', 'keep']); S.show(['p1r', 'p2r']); ['aG1', 'aG2', 'aG3', 'aG4', 'aG5'].forEach((g, i) => S.ping(g, 'cob', i * 220)); }
+      },
+      {
+        t: '同時在途的步數', d: '佇列深度 = PP size + <code>async_scheduling_depth</code> − 1；預設 depth 是 2，沒有 PP 時就是一步在 GPU 上、一步已排好。Host 來回比 GPU 一步還久時（例如跨節點的小 batch decode 搭配 spec decode），可以調大 depth。',
+        do(S) { S.show('inf'); S.hl(['aG2', 'aS3']); }
+      }
+    ]
+  });
+}
+
+{
+  // request rows: color, prompt tokens, generated tokens at start, cells to create
+  const R = { A: ['r1', 6, 3, 12], B: ['r2', 4, 5, 11], C: ['r3', 20, 0, 22], D: ['r4', 7, 0, 9], E: ['warn', 5, 0, 6] };
+  const RY = { A: 92, B: 146, C: 200, D: 254, E: 308 };
+  const BUDGET = 16;
+  const cid = (r, j) => `c${r}${j}`;
+  const cells = (r, a, b) => Array.from({ length: b - a }, (_, i) => cid(r, a + i));
+  function budget(S, segs) {
+    let i = 0;
+    for (const [c, n] of segs) for (let j = 0; j < n; j++, i++) S.paint('bs' + i, 's', c);
+    for (; i < BUDGET; i++) S.v('bs' + i, 'n');
+    S.label('bused', `已用 ${segs.reduce((a, s) => a + s[1], 0)}／${BUDGET}`);
+  }
+  const gen = (S, r, j) => { S.paint(cid(r, j), 's', R[r][0]); S.show(cid(r, j)); };
+  const done = (S, r, a, b) => S.paint(cells(r, a, b), 't', R[r][0]);
+  VA.add({
+    ch: 'ch-sched', id: 'batching', h: 384,
+    title: 'Continuous batching 與 chunked prefill',
+    lead: 'Scheduler 不分 prefill 與 decode：每一步有一個 token 預算（<code>max_num_batched_tokens</code>），讓每個請求已算的 <code>num_computed_tokens</code> 追上它的總 token 數。圖中預算以 16 示意。',
+    alt: '每一步的 token 預算先分給 running 的 decode 請求，再把剩下的分給 waiting 的長 prompt；長 prompt 被切成多塊跨步計算',
+    ver: [['V1 統一 token 預算排程成為預設', 'v0.8.0'], ['--long-prefill-token-threshold', 'v0.7.3'], ['--performance-mode', 'v0.17.0']],
+    build(S) {
+      S.text('btitle', 24, 22, '本步 token 預算', { cls: 't-b', size: 13 });
+      S.text('bused', 24, 50, `已用 0／${BUDGET}`, { cls: 't-k', size: 15 });
+      for (let i = 0; i < BUDGET; i++) S.box('bs' + i, 160 + i * 36, 36, 32, 30, '', {});
+      for (const r of Object.keys(R)) {
+        const [c, p, o, n] = R[r], y = RY[r];
+        const row = S.group('row' + r, 0, 0, { op: r === 'E' ? 0 : 1 });
+        S.box('n' + r, 24, y, 44, 34, r, { v: 's', c, parent: row, tcls: 't-k' });
+        S.text('s' + r, 78, y + 17, p + o > p && r !== 'C' && r !== 'D' ? 'RUNNING' : 'WAITING', { size: 12, cls: 't-mute t-b', parent: row });
+        for (let j = 0; j < n; j++) {
+          const vis = j < p + o;
+          S.box(cid(r, j), 160 + j * 25, y + 4, 22, 26, '', { v: j < p ? (r === 'A' || r === 'B' ? 't' : 'n') : 's', c, parent: row, op: vis ? 1 : 0, rx: 4 });
+        }
+      }
+      S.text('dnote', 345, RY.D + 17, '預算用完，下一步再排', { size: 12, c: 'hot', op: 0 });
+      S.box('lg1', 160, 352, 22, 18, '', { v: 't', c: 'cob', rx: 4 }); S.text('lg1t', 188, 361, 'prompt token（KV 已算）', { size: 12, cls: 't-mute' });
+      S.box('lg2', 360, 352, 22, 18, '', { v: 's', c: 'cob', rx: 4 }); S.text('lg2t', 388, 361, '生成的 token', { size: 12, cls: 't-mute' });
+      S.box('lg3', 500, 352, 22, 18, '', { cls: 'hl', rx: 4 }); S.text('lg3t', 528, 361, '本步排入', { size: 12, cls: 't-mute' });
+      S.box('lg4', 620, 352, 22, 18, '', { rx: 4 }); S.text('lg4t', 648, 361, '尚未計算', { size: 12, cls: 't-mute' });
+    },
+    steps: [
+      { t: '每個請求只有一個進度', d: 'A、B 正在 decode，C（20 個 token 的 prompt）與 D 剛進 WAITING。Scheduler 只看每個請求還差多少 token 沒算。' },
+      { t: '先排 RUNNING：A、B 各 1 個 token', d: 'Decode 的請求每步只需要 1 個 token：算上一步生成那個 token 的 KV，順便產生下一個。', do(S) { budget(S, [['r1', 1], ['r2', 1]]); S.hl([cid('A', 8), cid('B', 8)]); } },
+      {
+        t: '再排 WAITING：C 只拿到剩下的 14 個', d: '預算剩 14，C 的 prompt 被切成一塊先算 14 個 token，這就是 chunked prefill。預算用完，D 這一步排不進來。',
+        do(S) { budget(S, [['r1', 1], ['r2', 1], ['r3', 14]]); S.hl([cid('A', 8), cid('B', 8), ...cells('C', 0, 14)]); S.label('sC', 'RUNNING'); S.show('dnote'); }
+      },
+      {
+        t: 'Forward 完成', d: 'A、B 各多生成 1 個 token；C 算完 14／20，prompt 還沒算完，這一步不會產生輸出 token。',
+        do(S) { S.hl([]); budget(S, []); gen(S, 'A', 9); gen(S, 'B', 9); done(S, 'C', 0, 14); }
+      },
+      {
+        t: '下一步：C 補完 6 個，D 也排進來', d: 'Running 的 A、B 各 1、C 剩下的 6 個先排，再從 waiting 接 D 的 7 個，共用 15／16。',
+        do(S) { S.hide('dnote'); budget(S, [['r1', 1], ['r2', 1], ['r3', 6], ['r4', 7]]); S.hl([cid('A', 9), cid('B', 9), ...cells('C', 14, 20), ...cells('D', 0, 7)]); S.label('sD', 'RUNNING'); }
+      },
+      {
+        t: 'C、D 取樣出第一個 token，B 結束', d: 'Prompt 算完的那一步就會取樣出第一個 token，TTFT 量的就是到這個 token 送回 client 的時間。B 生成了 EOS，請求完成並釋放 KV block；新請求 E 進入 WAITING。',
+        do(S) {
+          S.hl([]); budget(S, []);
+          done(S, 'C', 14, 20); done(S, 'D', 0, 7); gen(S, 'C', 20); gen(S, 'D', 7); gen(S, 'A', 10); gen(S, 'B', 10);
+          S.label('sB', 'FINISHED'); S.dim('rowB'); S.show('rowE'); S.label('sE', 'WAITING');
+        }
+      },
+      {
+        t: '請求隨時進出，不必等整批結束', d: '下一步排 A、C、D 各 1 個 token，再加 E 的整段 prompt。<code>--long-prefill-token-threshold</code> 可以限制單一長 prompt 每步吃掉的 token 數，避免它拖慢其他請求的 TTFT。',
+        do(S) { S.hide('rowB'); budget(S, [['r1', 1], ['r3', 1], ['r4', 1], ['warn', 5]]); S.hl([cid('A', 10), cid('C', 20), cid('D', 7), ...cells('E', 0, 5)]); S.label('sE', 'RUNNING'); }
+      }
+    ]
+  });
+}
+
+{
+  const BS = 4;
+  const tokX = (b, j) => 72 + b * 88 + j * 20;
+  const poolXY = k => [470 + (k % 6) * 52, 44 + Math.floor(k / 6) * 46];
+  const poolC = k => { const [x, y] = poolXY(k); return [x + 23, y + 20]; };
+  const ROW = { A: 44, B: 170 };
+  const MAP = { A: [7, 2, 13, 19], B: [4, 9] };
+  const tabC = (r, b) => [tokX(b, 0) + 39, ROW[r] + 68];
+  function alloc(S, r, b, chip, delay = 0) {
+    const k = MAP[r][b], c = r === 'A' ? 'r1' : 'r2';
+    S.after(delay, () => {
+      S.show(chip); S.at(chip, ...poolC(k)); S.label(chip, '#' + k);
+      S.move(chip, [tabC(r, b)], 900);
+      S.paint('p' + k, 's', c); S.ping('p' + k, c);
+    });
+    S.after(delay + 950, () => { S.hide(chip); S.show(`t${r}${b}`); });
+  }
+  VA.add({
+    ch: 'ch-sched', id: 'paged', h: 340,
+    title: 'PagedAttention：block table 與實體 KV block',
+    lead: 'KV cache 切成固定大小的 block，請求的邏輯 block 透過 block table 對到池裡任意位置的實體 block。圖中每個 block 放 4 個 token 示意；程式在未指定時以 64 為預設 <code>block_size</code>，attention backend 可改用自己偏好的大小。',
+    alt: '請求 A 與 B 的 token 依序填進邏輯 block，block table 把每個邏輯 block 對到 GPU 實體 block 池中不連續的位置；A 結束後 block 還回 free queue',
+    ver: [['V1 引擎成為預設', 'v0.8.0'], ['--kv-cache-memory-bytes', 'v0.10.2'], ['--enable-extensible-kv-cache', 'v0.34.0']],
+    build(S) {
+      S.text('hL', 24, 22, '請求的邏輯 block 與 block table', { size: 13, cls: 't-b' });
+      S.text('hR', 470, 22, 'GPU 上的實體 KV block 池', { size: 13, cls: 't-b' });
+      for (const r of ['A', 'B']) {
+        const y = ROW[r], c = r === 'A' ? 'r1' : 'r2', nb = MAP[r].length, init = r === 'A' ? 10 : 6;
+        const row = S.group('row' + r, 0, 0, { op: r === 'A' ? 1 : 0 });
+        S.box('n' + r, 24, y, 36, 28, r, { v: 's', c, parent: row, tcls: 't-k' });
+        for (let i = 0; i < nb * BS; i++) {
+          const b = Math.floor(i / BS), j = i % BS;
+          S.box(`${r}T${i}`, tokX(b, j), y, 18, 28, '', { v: 't', c, rx: 3, parent: row, op: i < init ? 1 : 0 });
+        }
+        for (let b = 0; b < nb; b++) {
+          S.text(`cap${r}${b}`, tokX(b, 0) + 39, y + 42, `邏輯 block ${b}`, { anchor: 'middle', size: 12, cls: 't-mute', parent: row });
+          const shown = r === 'A' ? b < 3 : true;
+          S.box(`t${r}${b}`, tokX(b, 0), y + 54, 78, 28, `→ #${MAP[r][b]}`, { v: 't', c, size: 13, tcls: 't-k', parent: row, op: shown ? 1 : 0 });
+        }
+      }
+      for (let k = 0; k < 24; k++) {
+        const own = MAP.A.slice(0, 3).includes(k);
+        S.box('p' + k, ...poolXY(k), 46, 40, '#' + k, { v: own ? 's' : 'n', c: 'r1', size: 12 });
+      }
+      S.text('free', 470, 246, 'free queue：21 個空閒 block', { size: 13, cls: 't-k' });
+      S.text('slot1', 24, 292, 'slot = block_table[p ÷ 4] × 4 + p mod 4', { size: 13, cls: 't-k', op: 0 });
+      S.text('slot2', 24, 316, 'B 的 p = 6 → block_table[1] = #9 → 9 × 4 + 2 = 38', { size: 13, c: 'cob', op: 0 });
+      S.chip('fly', 0, 0, '#0', { op: 0 }); S.chip('fly2', 0, 0, '#0', { op: 0, c: 'r2' }); S.chip('fly3', 0, 0, '#0', { op: 0, c: 'r2' });
+      S.chip('sl', 0, 0, 'slot 38', { op: 0, c: 'r2' });
+    },
+    steps: [
+      { t: '請求的 KV 放在不連續的 block', d: 'A 的 10 個 token 佔 3 個邏輯 block；block table 把它們對到池裡的 #7、#2、#13，實體位置不必連續。' },
+      { t: 'Decode 先填滿最後一個 block', d: '第 11、12 個 token 寫進邏輯 block 2 剩下的兩格，不需要新的實體 block。', do(S) { S.show(['AT10', 'AT11']); S.hl(['AT10', 'AT11']); } },
+      {
+        t: '填滿了才配新 block', d: '第 13 個 token 需要邏輯 block 3：<code>allocate_slots</code> 從 free queue 拿一個空 block（#19），寫進 block table。',
+        do(S) { S.show('AT12'); S.hl(['AT12']); alloc(S, 'A', 3, 'fly'); S.label('free', 'free queue：20 個空閒 block'); }
+      },
+      {
+        t: 'B 的 block 與 A 交錯', d: 'B 的 6 個 token 拿到 #4、#9。不同請求的 block 在池裡交錯存放，各自靠 block table 找回來，所以不需要整段連續的記憶體。',
+        do(S) { S.hl([]); S.show('rowB'); S.hide(['tB0', 'tB1']); alloc(S, 'B', 0, 'fly2'); alloc(S, 'B', 1, 'fly3', 250); S.label('free', 'free queue：18 個空閒 block'); }
+      },
+      {
+        t: 'slot_mapping：新 token 的 KV 寫到哪', d: 'Worker 每步在 GPU 上算出 <code>slot_mapping</code>：位置 p 的 KV 寫進 block_table[p ÷ 4] 那個 block 的第 p mod 4 格。B 的第 7 個 token（p = 6）落在 #9 的第 3 格。',
+        do(S) {
+          S.show(['BT6', 'slot1', 'slot2']); S.hl(['BT6']);
+          S.show('sl'); S.at('sl', tokX(1, 2) + 9, ROW.B - 10); S.move('sl', [[poolC(9)[0], 87]], 1000); S.after(1000, () => S.ping('p9', 'r2'));
+        }
+      },
+      {
+        t: '請求結束，block 還回 free queue', d: 'A 完成後 4 個 block 全部還回 free queue，下一個請求就能拿去用。開啟 prefix caching 時內容還會留著等命中，見下一個場景。',
+        do(S) {
+          S.hl([]); S.hide('sl'); S.dim('rowA');
+          MAP.A.forEach((k, i) => S.after(i * 150, () => { S.v('p' + k, 'n'); S.ping('p' + k, 'hot'); }));
+          S.label('free', 'free queue：22 個空閒 block');
+        }
+      }
+    ]
+  });
+}
+
+{
+  const tokX = (b, j) => 96 + b * 92 + j * 20;
+  const bc = b => tokX(b, 0) + 39;
+  const RY = { 1: 52, 2: 142, 3: 232 };
+  // per request: tokens per block [system prompt blocks..., question blocks...], colour of question tokens, hash labels
+  const REQ = {
+    1: { blocks: [4, 4, 4, 2], sys: 2, c: 'r1', hashes: ['h0', 'h1', 'h2'] },
+    2: { blocks: [4, 4, 3], sys: 2, c: 'r2', hashes: ['h0', 'h1'] },
+    3: { blocks: [4, 4], sys: 2, c: 'r4', hashes: ['h0′', 'h1′'] }
+  };
+  const FQ0 = [[6, 1], [0, 0], [1, 0], [2, 0], [4, 0], [7, 0], [9, 0], [10, 0], [12, 0], [13, 0], [11, 0], [5, 1]];
+  const fqX = i => 24 + i * 52;
+  function queue(S, ids) {
+    ids.forEach((k, i) => S.at('q' + k, fqX(i), 326));
+  }
+  VA.add({
+    ch: 'ch-sched', id: 'prefix', h: 372,
+    title: 'Prefix caching：block hash 鏈與 free queue',
+    lead: '填滿的 block 以 hash 登記在快取表，前綴相同的新請求直接沿用。Block 被釋放後內容與 hash 還留著，直到從 free queue 頭端被拿去重用時才淘汰。圖中 block 編號與數量皆為示意。',
+    alt: '請求的每個 block 依父 block hash 串成 hash 鏈；第二個請求命中相同 system prompt 的 block；請求結束後 block 反序接到 free queue 尾端，配新 block 時從頭端拿並淘汰舊快取',
+    ver: [['--prefix-caching-hash-algo', 'v0.8.3'], ['cache_salt', 'v0.9.0'], ['sha256 成為預設 hash', 'v0.11.0']],
+    build(S) {
+      for (const r of [1, 2, 3]) {
+        const q = REQ[r], y = RY[r];
+        const row = S.group('row' + r, 0, 0, { op: r === 1 ? 1 : 0 });
+        S.box('n' + r, 24, y, 60, 28, 'Req ' + r, { v: 's', c: q.c, size: 13, parent: row });
+        q.blocks.forEach((n, b) => {
+          for (let j = 0; j < n; j++) S.box(`c${r}${b}${j}`, tokX(b, j), y, 18, 28, '', { v: 't', c: b < q.sys ? 'r3' : q.c, rx: 3, parent: row });
+          if (n < 4) S.text(`part${r}`, bc(b), y + 46, '未滿，不算 hash', { anchor: 'middle', size: 12, cls: 't-mute', parent: row });
+        });
+        q.hashes.forEach((h, b) => {
+          S.chip(`h${r}${b}`, bc(b), y + 46, h, { v: 't', c: 'cob', size: 12.5, parent: row });
+          if (b > 0) S.arrow(`a${r}${b}`, [[bc(b - 1) + 18, y + 46], [bc(b) - 20, y + 46]], { parent: row });
+        });
+      }
+      S.text('salt', 24, RY[3] + 46, 'cache_salt=B', { size: 12, c: 'r4', cls: 't-b', op: 0 });
+      S.text('th', 500, 22, '快取表：block hash → 實體 block', { size: 13, cls: 't-b' });
+      const T = [['tX', 'hX → #6　ref 0，可被淘汰', 'g'], ['t0', 'h0 → #3　ref 1', 't'], ['t1', 'h1 → #8　ref 1', 't'], ['t2', 'h2 → #5　ref 1', 't']];
+      T.forEach(([id, l, v], i) => S.box(id, 500, 36 + i * 36, 278, 30, l, { v, c: 'cob', size: 13 }));
+      S.text('fh', 24, 312, 'free queue（頭端 → 尾端）', { size: 13, cls: 't-b' });
+      FQ0.forEach(([k, cached], i) => S.box('q' + k, fqX(i), 326, 46, 30, '#' + k, { v: cached ? 't' : 'n', c: 'grey', size: 12, op: i < 10 ? 1 : 0 }));
+      S.chip('f11', 0, 0, '#11', { op: 0, c: 'r1' }); S.chip('f5', 0, 0, '#5', { op: 0, c: 'r1' });
+    },
+    steps: [
+      { t: 'Block hash 串成一條鏈', d: '每個填滿的 block 算 hash(父 block 的 hash, block 內的 token, extra keys)。Extra keys 含 LoRA ID、多模態 hash 與 <code>cache_salt</code>，所以只有前綴也完全相同時才會得到同一個 hash。' },
+      { t: '只快取填滿的 block', d: 'Req 1 的最後一個 block 只有 2 個 token，不算 hash、不進快取表，等填滿了才補登記。', do(S) { S.hl(['c130', 'c131']); S.ping(['c130', 'c131'], 'warn'); } },
+      {
+        t: '同樣的 system prompt 直接命中', d: 'Req 2 前兩個 block 的 hash 等於 h0、h1，<code>get_computed_blocks</code> 直接拿到 #3、#8，ref count 變成 2；只需要計算後面 3 個 token。',
+        do(S) {
+          S.hl([]); S.show('row2');
+          S.paint(['h20', 'h21'], 's', 'ok'); S.on('a21', 'ok');
+          S.after(500, () => { S.paint(['t0', 't1'], 't', 'ok'); S.label('t0', 'h0 → #3　ref 2'); S.label('t1', 'h1 → #8　ref 2'); S.ping(['t0', 't1'], 'ok'); });
+        }
+      },
+      {
+        t: 'Req 1 結束：block 反序接到 free queue 尾端', d: '#3、#8 還被 Req 2 用著，只有 ref count 歸零的 #11、#5 被釋放，而且依反序接到尾端：越後面的 block 越靠近頭端、越早被淘汰，共用的前綴留得最久。內容與 hash 仍在，之後還能命中。',
+        do(S) {
+          S.dim('row1'); S.label('t0', 'h0 → #3　ref 1'); S.label('t1', 'h1 → #8　ref 1');
+          S.paint(['t0', 't1'], 't', 'cob'); S.v('t2', 'g'); S.label('t2', 'h2 → #5　ref 0，可被淘汰');
+          S.show('f11'); S.at('f11', bc(3), RY[1] + 14); S.move('f11', [[fqX(10) + 23, 341]], 1000);
+          S.after(250, () => { S.show('f5'); S.at('f5', bc(2), RY[1] + 14); S.move('f5', [[fqX(11) + 23, 341]], 1000); });
+          S.after(1300, () => { S.hide(['f11', 'f5']); S.show(['q11', 'q5']); });
+        }
+      },
+      {
+        t: '配新 block 從頭端拿，必要時淘汰', d: '下一個要 block 的請求從 free queue 頭端取。拿到的 #6 還帶著舊的 hash（hX），所以先從快取表移除（evict），再交出去重用。',
+        do(S) {
+          S.paint('q6', 's', 'hot'); S.paint('tX', 't', 'hot'); S.ping(['q6', 'tX'], 'hot');
+          S.after(900, () => { S.move('q6', [[fqX(0), 286]], 700); S.hide(['q6', 'tX']); queue(S, [0, 1, 2, 4, 7, 9, 10, 12, 13, 11, 5]); ['t0', 't1', 't2'].forEach((t, i) => S.at(t, 500, 36 + i * 36)); });
+        }
+      },
+      {
+        t: 'cache_salt 隔離租戶', d: '另一個租戶帶 <code>cache_salt</code> 送來同樣的 system prompt。Salt 只加進第一個 block 的 extra keys，但 hash 一路往後串，整條鏈都不同，彼此不會命中。',
+        do(S) { S.show(['row3', 'salt']); S.paint(['h30', 'h31'], 't', 'hot'); S.on('a31', 'hot'); S.ping(['h30', 'h31'], 'hot'); }
+      }
+    ]
+  });
+}
+
+{
+  const pXY = k => [340 + (k % 6) * 72, 38 + Math.floor(k / 6) * 56];
+  const OWN = { A: [0, 3, 6, 9], B: [1, 4, 7], C: [2, 5, 8, 10, 11] };
+  const COL = { A: 'r1', B: 'r2', C: 'r3', D: 'r4' };
+  const slot = (i, waiting) => [24 + i * 92, waiting ? 144 : 38];
+  VA.add({
+    ch: 'ch-sched', id: 'preempt', h: 296,
+    title: 'Preemption：block 不夠時踢掉誰',
+    lead: 'KV block 用完時，scheduler 不會把 KV swap 到 CPU，而是挑一個 running 請求釋放它的 block，之後重算。圖中 12 個 block 與請求大小皆為示意。',
+    alt: '池裡 12 個 block 被 A、B、C 佔滿；A 需要新 block 時，最晚進場的 C 被 preempt，釋放 block 回到 WAITING 隊首，之後靠 prefix cache 命中只重算最後一段',
+    ver: [['--scheduling-policy priority（V1）', 'v0.9.2'], ['--scheduler-reserve-full-isl', 'v0.19.0'], ['--watermark', 'v0.24.0']],
+    build(S) {
+      S.text('rh', 24, 22, 'RUNNING（依進場順序）', { size: 13, cls: 't-b' });
+      S.text('wh', 24, 128, 'WAITING', { size: 13, cls: 't-b' });
+      const lab = { A: 'A\n4 個 block', B: 'B\n3 個 block', C: 'C\n5 個 block', D: 'D\n等待中' };
+      ['A', 'B', 'C'].forEach((r, i) => S.box('q' + r, ...slot(i, false), 84, 48, lab[r], { v: 't', c: COL[r], size: 13 }));
+      S.box('qD', ...slot(0, true), 84, 48, lab.D, { v: 't', c: COL.D, size: 13 });
+      S.text('ph', 340, 22, 'KV block 池（示意 12 個）', { size: 13, cls: 't-b' });
+      for (const r of ['A', 'B', 'C']) OWN[r].forEach((k, i) => S.box('p' + k, ...pXY(k), 64, 48, r + i, { v: 's', c: COL[r], size: 13 }));
+      S.text('free', 340, 168, '空閒 0 個', { size: 14, cls: 't-k' });
+      S.text('wm', 776, 168, '--watermark 0.2 → 保留 2 個 block', { anchor: 'end', size: 13, c: 'warn', cls: 't-b', op: 0 });
+      S.chip('need', 80, 104, '要 1 個新 block', { c: 'hot', op: 0 });
+      S.box('pf', 24, 222, 360, 52, 'FCFS（預設）\n踢 RUNNING 尾端，也就是最晚進場的', { size: 13 });
+      S.box('pp', 416, 222, 360, 52, '--scheduling-policy priority\n踢 (priority, 到達時間) 最大的請求', { size: 13 });
+    },
+    steps: [
+      { t: 'KV block 用完了', d: 'A、B、C 依序進入 RUNNING，池裡 12 個 block 全被佔用；D 還在 WAITING。' },
+      { t: 'A 要再長一個 block', d: 'A decode 到 block 邊界，<code>allocate_slots</code> 需要一個新 block，但 free queue 是空的。', do(S) { S.show('need'); S.hl(['qA']); S.ping(['p0', 'p3', 'p6', 'p9'], 'hot'); } },
+      {
+        t: 'FCFS：踢掉最晚進場的 C', d: '預設 FCFS 從 RUNNING 尾端開始 preempt。改用 <code>--scheduling-policy priority</code> 時，踢的是 (priority, 到達時間) 最大的請求：priority 值越大越不優先，同值時踢較晚到的。',
+        do(S) { S.hl(['qC', 'pf']); S.paint('qC', 's', 'hot'); S.ping('qC', 'hot'); }
+      },
+      {
+        t: 'C 釋放 block，回到 WAITING 隊首', d: 'C 的 5 個 block 全部還回 free queue，<code>num_computed_tokens</code> 歸零，C 被放回 WAITING 最前面。KV 不會搬到 CPU，之後要重算。',
+        do(S) {
+          S.hl([]); S.v(OWN.C.map(k => 'p' + k), 'g'); S.label('free', '空閒 5 個');
+          S.move('qC', [[208, 104], slot(0, true)], 1100); S.move('qD', [slot(1, true)], 900);
+          S.after(300, () => { S.paint('qC', 't', 'r3'); S.label('qC', 'C\n回到隊首'); });
+        }
+      },
+      {
+        t: 'A 拿到 block，繼續 decode', d: '空出來的 block 立刻配給 A。C 的 block 依反序接到 free queue，A 拿走的是 C 最後一個 block，前面幾個的內容仍留在 prefix cache。',
+        do(S) { S.hide('need'); S.paint('p11', 's', 'r1'); S.label('p11', 'A4'); S.ping('p11', 'r1'); S.label('qA', 'A\n5 個 block'); S.label('free', '空閒 4 個'); }
+      },
+      {
+        t: 'C 之後重算，prefix cache 補回大半', d: 'B 結束、釋放 block 後，C 從 WAITING 隊首重新進場：前 4 個 block 還沒被淘汰，直接命中，只需重算最後一段（拿到 B 釋放的 block）。KV connector（例如 offload）也能補回一部分進度。',
+        do(S) {
+          S.hide('qB'); S.v(OWN.B.map(k => 'p' + k), 'g'); S.label('free', '空閒 7 個');
+          S.after(500, () => {
+            S.move('qC', [[208, 104], slot(1, false)], 1000); S.move('qD', [slot(0, true)], 900); S.label('qC', 'C\n命中 4 個');
+            S.paint(['p2', 'p5', 'p8', 'p10'], 's', 'r3'); S.ping(['p2', 'p5', 'p8', 'p10'], 'ok');
+          });
+          S.after(1200, () => { S.paint('p7', 's', 'r3'); S.label('p7', 'C4'); S.ping('p7', 'r3'); S.label('free', '空閒 2 個'); });
+        }
+      },
+      {
+        t: '--watermark 減少反覆 preempt', d: '設了 <code>--watermark</code> 後，WAITING 或被 preempt 的請求要進場，必須在配完 block 後仍留下 watermark 比例的空 block。這裡 D 需要 2 個 block，但放行後就沒有空 block，所以先不放行。',
+        do(S) { S.show('wm'); S.paint(['p4', 'p1'], 't', 'warn'); S.label(['p4', 'p1'], '保留'); S.paint('qD', 't', 'hot'); S.label('qD', 'D\n暫不放行'); S.ping('qD', 'hot'); }
+      }
+    ]
+  });
+}
+
+{
+  const bx = b => 150 + b * 78;
+  const pXY = s => [150 + (s % 8) * 78, 220 + Math.floor(s / 8) * 42];
+  // physical slot of each group block
+  const F = [0, 2, 4, 6, 1, 3, 8, 9], W = [1, 3, 5, 7, -1, -1, 10, 11];
+  const stats = (S, g0, g1) => S.label('st', `group 0：${g0} 個　group 1：${g1} 個　空閒 ${16 - g0 - g1} 個`);
+  function grow(S, from, to, delay = 0) {
+    for (let b = from; b < to; b++) S.after(delay + (b - from) * 180, () => {
+      S.show(['x' + b, 'f' + b]); S.paint('p' + F[b], 's', 'cob'); S.ping('p' + F[b], 'cob');
+      if (W[b] >= 0) { S.show('w' + b); S.paint('p' + W[b], 's', 'r3'); }
+    });
+  }
+  function release(S, bs) {
+    for (const b of bs) { S.v('w' + b, 'g'); S.label('w' + b, 'null'); if (W[b] >= 0) { S.v('p' + W[b], 'n'); S.ping('p' + W[b], 'hot'); } }
+  }
+  VA.add({
+    ch: 'ch-sched', id: 'hybrid', h: 364,
+    title: 'Hybrid KV cache：一個池、兩種 attention',
+    lead: 'gpt-oss、Gemma 3 這類模型同時有 full attention 與 sliding window 層。Hybrid KV cache manager 讓兩種 attention 共用一個 block 池與同一個 page size，但各自只保留自己需要的 block。圖中視窗大小與 block 數皆為示意。',
+    alt: 'full attention 的 block 隨序列一直累積，sliding window 只保留最近一個視窗的 block，視窗外的換成 null 並還回共用池，空出的 block 被 full attention 拿去用',
+    ver: [['Hybrid Memory Allocator', 'v0.9.1']],
+    build(S) {
+      S.text('hx', 24, 45, 'token 位置', { size: 12, cls: 't-mute t-b' });
+      for (let b = 0; b < 8; b++) S.box('x' + b, bx(b), 32, 72, 26, `${4 * b}–${4 * b + 3}`, { size: 12, op: b < 2 ? 1 : 0 });
+      S.text('g0l', 24, 91, 'full attention\n（group 0）', { size: 12, cls: 't-b' });
+      S.text('g1l', 24, 149, 'sliding window\n（group 1）', { size: 12, cls: 't-b' });
+      for (let b = 0; b < 8; b++) {
+        S.box('f' + b, bx(b), 74, 72, 34, '#' + F[b], { v: 's', c: 'cob', size: 13, op: b < 2 ? 1 : 0 });
+        S.box('w' + b, bx(b), 132, 72, 34, W[b] >= 0 ? '#' + W[b] : 'null', { v: W[b] >= 0 ? 's' : 'g', c: 'r3', size: 13, op: b < 2 ? 1 : 0 });
+      }
+      const win = S.group('win', bx(0), 0);
+      const ln = VA.mk('path', { d: 'M0,114 V126 M0,120 H150 M150,114 V126', class: 'ar on' }, win);
+      ln.style.fill = 'none';
+      S.text('winl', -8, 120, '視窗 W = 8', { anchor: 'end', size: 12, c: 'cob', cls: 't-b', parent: win });
+      S.text('ph', 24, 237, '共用 block 池', { size: 12, cls: 't-b' });
+      S.text('ph2', 24, 255, '同一 page size', { size: 12, cls: 't-mute' });
+      for (let s = 0; s < 16; s++) {
+        const own = s < 4 ? (s % 2 ? 'r3' : 'cob') : null;
+        S.box('p' + s, ...pXY(s), 72, 34, '#' + s, { v: own ? 's' : 'n', c: own || 'cob', size: 12 });
+      }
+      S.text('st', 150, 322, 'group 0：2 個　group 1：2 個　空閒 12 個', { size: 13, cls: 't-k' });
+      S.text('res', 150, 348, '新請求帶同樣 32 個 token：兩個 group 都接受 → 命中 32', { size: 13, c: 'ok', cls: 't-b', op: 0 });
+      S.text('hma', 150, 348, '沒實作 SupportsHMA 的 KV connector 會讓 hybrid manager 自動關閉', { size: 13, c: 'warn', cls: 't-b', op: 0 });
+    },
+    steps: [
+      { t: '兩個 KV cache group 共用一個池', d: '序列目前 8 個 token。Full attention 層（group 0）與 sliding window 層（group 1）各拿 2 個 block，全部來自同一個 block 池。' },
+      {
+        t: '序列變長，full attention 每個 block 都要留', d: '序列長到 16 個 token。Full attention 每一步都要看全部歷史，group 0 的 block 只增不減；視窗則跟著移到最近 8 個 token。',
+        do(S) { grow(S, 2, 4); S.move('win', [[bx(2), 0]], 1200); stats(S, 4, 4); }
+      },
+      {
+        t: 'Sliding window 只留視窗內的 block', d: '下一個 token 只看最近 W 個 token，視窗外的 block 立刻釋放回池，在 block table 裡換成 <code>null_block</code>。',
+        do(S) { release(S, [0, 1]); stats(S, 4, 2); }
+      },
+      {
+        t: '空出來的 block 給別人用', d: '序列長到 32 個 token：group 0 拿走剛釋放的 #1、#3 再加兩個新 block，group 1 始終只留 2 個。同樣 32 個 token，full attention 佔 8 個 block，sliding window 只佔 2 個。',
+        do(S) {
+          S.move('win', [[bx(6), 0]], 1600);
+          grow(S, 4, 8); S.after(200, () => { release(S, [2, 3, 4, 5]); S.show(['w4', 'w5']); });
+          stats(S, 8, 2);
+        }
+      },
+      {
+        t: 'Prefix cache 命中要每個 group 都同意', d: '查 prefix cache 時，每種 attention 依序檢查候選長度，任一種要縮短就全部重來，最後取所有 group 都接受的最長前綴。Sliding window 只要視窗內的 block 還在就能接受。',
+        do(S) { S.ping(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'], 'ok'); S.ping(['w6', 'w7'], 'ok'); S.show('res'); }
+      },
+      {
+        t: 'Mamba 等其他組合也走同一套', d: 'Mamba + full、local chunked attention + full 也用同一個 manager；Mamba 狀態在 block 邊界做 checkpoint，prefix cache 才能從邊界接續。沒有實作 <code>SupportsHMA</code> 的 KV connector（例如 LMCacheConnectorV1）會讓它自動關閉。',
+        do(S) { S.hide('res'); S.show('hma'); }
+      }
+    ]
+  });
+}
+
+{
+  // state rows: [request, colour, last sampled token id, block table]
+  const RQ = { 7: ['A', 'r1', '1532', [3, 8]], 6: ['B', 'r2', '88', [5]], 5: ['C', 'r3', '907', [1, 2, 6]], 4: ['D', 'r4', '42', [11]] };
+  const RY = i => 62 + i * 30, SX = k => 520 + k * 64, TY = k => 120 + k * 34;
+  const TN = ['input_ids', 'positions', 'query_start_loc', 'seq_lens', 'slot_mapping'];
+  const ORDER = [[7, 'A', 'r1'], [5, 'C', 'r3'], [4, 'D', 'r4'], [6, 'E', 'warn']];
+  const clearRow = (S, i) => {
+    S.label('rq' + i, '—'); S.v('rq' + i, 'g');
+    for (let j = 0; j < 5; j++) { S.label(`bt${i}_${j}`, ''); S.v(`bt${i}_${j}`, 'n'); }
+    S.label('lt' + i, ''); S.v('lt' + i, 'n');
+  };
+  const cell = (S, id, txt, c) => { S.label(id, txt); S.paint(id, 't', c); };
+  VA.add({
+    ch: 'ch-exec', id: 'mrv2', h: 440,
+    title: 'Model Runner V2：狀態常駐 GPU，每步只 gather',
+    lead: '每個請求在 GPU 上的 <code>RequestState</code> 佔固定一列。每一步只寫入差異，再依 attention 需要的順序把用到的列 gather 成輸入，整個過程不做 CPU↔GPU 同步。',
+    alt: 'GPU 上的請求狀態表有 8 列，每個請求佔一列；CPU 只送差異，GPU 上的 kernel 依 idx_mapping 把各列組成本步的輸入 tensor',
+    ver: [['MRV2 加入（opt-in）', 'v0.12.0'], ['MRV2 對所有模型預設', 'v0.29.0'], ['MRV2 成為唯一 GPU runner', 'v0.34.0']],
+    build(S) {
+      S.zone('zg', 10, 10, 780, 322, 'GPU（worker 行程）', 'zC');
+      S.zone('zc', 10, 342, 780, 90, 'CPU', 'zB');
+      [['h1', 38, '列'], ['h2', 79, '請求'], ['h3', 189, 'block table'], ['h4', 303, '上個 token']].forEach(([id, x, s]) => S.text(id, x, 46, s, { size: 12, cls: 't-mute t-b', anchor: 'middle' }));
+      for (let i = 0; i < 8; i++) {
+        const y = RY(i), q = RQ[i];
+        S.text('ix' + i, 38, y + 13, String(i), { size: 12, cls: 't-mute', anchor: 'middle' });
+        S.box('rq' + i, 54, y, 50, 26, q ? q[0] : '—', q ? { v: 's', c: q[1], tcls: 't-k' } : { v: 'g', size: 12, tcls: 't-k' });
+        for (let j = 0; j < 5; j++) {
+          const b = q && q[3][j];
+          S.box(`bt${i}_${j}`, 116 + j * 30, y, 26, 26, b != null ? String(b) : '', b != null ? { size: 12, v: 't', c: q[1] } : { size: 12 });
+        }
+        S.box('lt' + i, 276, y, 54, 26, q ? q[2] : '', q ? { size: 12, v: 't', c: q[1] } : { size: 12 });
+      }
+      S.text('bt', 430, 46, '本步 input batch', { size: 13, cls: 't-b' });
+      S.text('imt', 430, 80, 'idx_mapping', { size: 12, cls: 't-mute' });
+      for (let k = 0; k < 4; k++) S.box('im' + k, SX(k), 66, 58, 28, '', { v: 'g', size: 13, tcls: 't-k' });
+      TN.forEach((n, k) => { S.text('tn' + k, 430, TY(k) + 11, n, { size: 12, cls: 't-mute' }); S.bar('tb' + k, 580, TY(k), 196, 22, { c: 'cob', f: 0 }); });
+      S.box('so', 24, 366, 160, 52, 'SchedulerOutput\n新請求完整、舊請求差異', { size: 12 });
+      S.arrow('a_so', [[184, 392], [198, 392]]);
+      S.box('sw', 200, 366, 150, 52, 'StagedWriteTensor\n只打包差異', { size: 12 });
+      S.arrow('a_sw', [[240, 366], [240, 301]], { label: '一個 kernel 套用', at: [248, 316], anchor: 'start' });
+      S.box('uva', 430, 366, 180, 52, 'all_token_ids（UVA）\nGPU 直接讀 CPU 記憶體', { size: 12 });
+      S.arrow('a_uva', [[560, 366], [560, 131], [578, 131]]);
+      S.box('ao', 630, 366, 150, 52, 'AsyncOutput\n非同步拷回 CPU', { size: 12 });
+      S.arrow('a_ao', [[705, 281], [705, 364]]);
+      S.chip('sd', 275, 392, '差異：3 個 block id', { op: 0 });
+      ORDER.forEach(([i, r, c], k) => S.chip('g' + k, 79, RY(i) + 13, r, { op: 0, c }));
+      [7, 5, 4].forEach((i, k) => S.chip('tk' + k, 303, RY(i) + 13, 'token', { op: 0, c: RQ[i][1] }));
+      S.chip('up', 520, 392, 'E 的 prompt', { op: 0, c: 'warn' });
+      S.chip('smp', 678, 200, 'sampled', { op: 0 });
+      S.chip('aoc', 705, 300, 'AsyncOutput', { op: 0 });
+    },
+    steps: [
+      { t: '每個請求固定佔一列', d: '<code>RequestState</code> 有 <code>max_num_reqs</code> 列。請求加入時從 <code>free_indices</code> 取一列，之後它的 block table、上個 token、已算 token 數都留在 GPU 的這一列。' },
+      {
+        t: '請求離開，新請求重用空列', d: 'B 完成後釋放第 6 列；新請求 E 加入時取到剛釋放的這一列（<code>free_indices</code> 像 stack 一樣重用）。新請求只在加入時送一次完整資料，之後只送差異。',
+        do(S) { S.hl(['so']); S.ping('rq6', 'hot'); clearRow(S, 6); S.after(900, () => { S.label('rq6', 'E'); S.paint('rq6', 's', 'warn'); S.ping('rq6', 'warn'); }); }
+      },
+      {
+        t: 'StagedWriteTensor 只寫差異', d: 'Block table 這類大 tensor 常駐 GPU。CPU 只把這一步的變動（A 多 1 個 block、E 的 2 個 block）打包，再由一個 kernel 寫進去。',
+        do(S) {
+          S.hl(['sw']); S.show('sd'); S.on('a_sw'); S.move('sd', [[240, 330], [240, 300]], 900);
+          S.after(950, () => { S.hide('sd'); cell(S, 'bt7_2', '14', 'r1'); cell(S, 'bt6_0', '9', 'warn'); cell(S, 'bt6_1', '10', 'warn'); S.ping(['bt7_2', 'bt6_0', 'bt6_1']); });
+        }
+      },
+      {
+        t: '依 attention 需要的順序 gather', d: '<code>idx_mapping</code> 記錄本步第 k 個位置對應哪一列。MRV2 把 decode 排前面、prefill 排後面（<code>sort_batch_req_ids</code>），所以順序是 A、C、D，再接 E。',
+        do(S) {
+          S.hl([]); S.on('a_sw', false);
+          ORDER.forEach(([i, , c], k) => {
+            S.show('g' + k); S.move('g' + k, [[SX(k) + 29, 80]], 1000, k * 150);
+            S.after(1100 + k * 150, () => { S.hide('g' + k); S.label('im' + k, String(i)); S.paint('im' + k, 's', c); });
+          });
+        }
+      },
+      {
+        t: 'Triton kernel 在 GPU 上組輸入', d: 'Decode 的輸入 token 直接取 GPU 上的「上個 token」；E 的 prompt 在 <code>all_token_ids</code>，以 UVA 讓 GPU 直接讀 CPU 記憶體。<code>positions</code>、<code>query_start_loc</code>、<code>seq_lens</code>、<code>slot_mapping</code> 也都在 GPU 上算出。',
+        ms: 2000,
+        do(S) {
+          S.on('a_uva');
+          [0, 1, 2].forEach(k => { S.show('tk' + k); S.move('tk' + k, [[620, 131]], 1000, k * 120); S.after(1050 + k * 120, () => S.hide('tk' + k)); });
+          S.show('up'); S.move('up', [[560, 300], [560, 131], [640, 131]], 1100); S.after(1150, () => S.hide('up'));
+          TN.forEach((n, k) => S.after(1250 + k * 200, () => S.fill('tb' + k, 1)));
+        }
+      },
+      {
+        t: '取樣結果直接寫回 GPU', d: 'Sampler 把新 token 寫回每一列的「上個 token」，下一步組輸入時不必等 CPU。要回報給 scheduler 的 token 以 <code>AsyncOutput</code> 非同步拷回，CPU 這時已經在排下一步。',
+        ms: 1800,
+        do(S) {
+          S.on('a_uva', false); S.hl(['ao']);
+          S.show('smp'); S.move('smp', [[420, 200], [303, RY(6) + 13]], 1000);
+          S.after(1050, () => { S.hide('smp'); cell(S, 'lt7', '2210', 'r1'); cell(S, 'lt5', '77', 'r3'); cell(S, 'lt4', '6', 'r4'); cell(S, 'lt6', '305', 'warn'); S.ping(['lt7', 'lt5', 'lt4', 'lt6']); });
+          S.show('aoc'); S.on('a_ao'); S.move('aoc', [[705, 342]], 1000, 300); S.after(1400, () => S.hide('aoc'));
+        }
+      },
+      {
+        t: 'Preemption 視同完成', d: '下一步 scheduler 把 D preempt：MRV2 直接把它當成完成的請求，釋放第 4 列。等 D 恢復時，再像新請求一樣重新加入、拿一個空列。',
+        do(S) {
+          S.hl([]); S.on('a_ao', false); S.ping('rq4', 'hot'); clearRow(S, 4);
+          TN.forEach((n, k) => S.fill('tb' + k, 0));
+          for (let k = 0; k < 4; k++) { S.label('im' + k, ''); S.v('im' + k, 'g'); }
+        }
+      }
+    ]
+  });
+}
+
+{
+  const DEC = [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, '…'];
+  const PRE = [1, 2, 4, 8, 16, 24, 32, '…', 192, 224, 256, 320, 384, 448, 512];
+  const PX = [30, 180, 290, 440, 550], PW = [140, 100, 140, 100, 140];
+  const PL = ['embedding\nQKV proj', 'attention', 'o_proj、MLP\nQKV proj', 'attention', 'o_proj、MLP\n…'];
+  const ATT = [1, 3], GR = [0, 2, 4];
+  const LX = k => 120 + k * 41;
+  const pcs = a => a.map(i => 'pc' + i), pls = a => a.map(i => 'pl' + i);
+  const sq = Array.from({ length: 14 }, (_, k) => 'q' + k);
+  function mode(S, m) {
+    if (m === 'full') { S.paint(pcs([0, 1, 2, 3, 4]), 's', 'cob'); S.hide(pls([0, 1, 2, 3, 4])); S.show(['fb', 'fbt']); return; }
+    S.hide(['fb', 'fbt']); S.show(pls([0, 1, 2, 3, 4]));
+    if (m === 'pw') { S.paint(pcs(GR), 's', 'cob'); GR.forEach(i => S.label('pl' + i, 'graph')); }
+    else { S.paint(pcs(GR), 's', 'warn'); GR.forEach(i => S.label('pl' + i, 'eager')); }
+    S.paint(pcs(ATT), 's', 'warn'); ATT.forEach(i => S.label('pl' + i, 'eager'));
+  }
+  VA.add({
+    ch: 'ch-exec', id: 'cudagraph', h: 440,
+    title: 'torch.compile 與 CUDA graph：每一步挑一張 graph replay',
+    lead: '啟動時先把 forward 編譯並切段，再為一組 batch 大小各擷取一張 CUDA graph；執行時依 batch 的形狀挑最小能容納的那張，補齊大小後 replay。預設模式是 <code>FULL_AND_PIECEWISE</code>。',
+    alt: 'forward 在 attention 處切成多段；純 decode 批次 replay 一張 FULL graph，含 prefill 的批次 replay piecewise graph、attention 走 eager，超過上限的批次全部走 eager',
+    ver: [['torch.compile 開放使用', 'v0.6.5'], ['CUDA graph 與編譯解耦、FULL 模式', 'v0.10.1'], ['預設 FULL_AND_PIECEWISE', 'v0.11.0'], ['-O0～-O3', 'v0.12.0']],
+    build(S) {
+      S.zone('zf', 10, 10, 780, 128, 'forward（torch.compile 在 attention 處切開，示意 2 層）', 'zC');
+      S.box('fb', 22, 38, 676, 70, '', { v: 'g', op: 0 });
+      PX.forEach((x, i) => {
+        S.box('pc' + i, x, 44, PW[i], 56, PL[i], { size: 12.5 });
+        if (i < 4) S.arrow('pa' + i, [[x + PW[i], 72], [PX[i + 1] - 2, 72]]);
+        S.text('pl' + i, x + PW[i] / 2, 120, '', { size: 12, anchor: 'middle', cls: 't-b', op: 0 });
+      });
+      S.text('fbt', 360, 120, 'FULL graph：整個 forward 一次 replay', { size: 12.5, anchor: 'middle', cls: 't-b', c: 'cob', op: 0 });
+      S.zone('zl', 10, 150, 780, 140, '啟動時擷取的 CUDA graph 大小（示意）', 'zN');
+      S.text('dl', 24, 196, 'decode\n（請求數）', { size: 12, cls: 't-mute t-b' });
+      S.text('plb', 24, 252, 'prefill\n（token 數）', { size: 12, cls: 't-mute t-b' });
+      DEC.forEach((v, k) => S.box('d' + k, LX(k), 182, 36, 28, String(v), { size: 12, ...(v === '…' ? { v: 'g' } : {}) }));
+      PRE.forEach((v, k) => S.box('p' + k, LX(k), 238, 36, 28, String(v), { size: 12, ...(v === '…' ? { v: 'g' } : {}) }));
+      S.zone('zb', 10, 302, 780, 128, '這一步的 batch', 'zN');
+      S.text('bdesc', 24, 340, '', { size: 13, cls: 't-b' });
+      sq.forEach((id, k) => S.box(id, 24 + k * 24, 356, 20, 22, '', k < 13 ? { v: 's', c: 'cob', rx: 4, op: 0 } : { v: 'g', rx: 4, op: 0 }));
+      S.bar('mb', 24, 356, 331, 22, { c: 'r3', f: 1, track: false, op: 0 });
+      S.bar('md', 355, 356, 14, 22, { c: 'cob', f: 1, track: false, op: 0 });
+      S.box('mp', 369, 356, 23, 22, '', { v: 'g', rx: 3, op: 0 });
+      S.bar('bb', 24, 356, 600, 22, { c: 'r3', f: 1, track: false, op: 0 });
+      S.text('res', 24, 404, '', { size: 13, cls: 't-b', c: 'cob' });
+    },
+    steps: [
+      { t: '啟動時先編譯、切段、擷取', d: 'Dynamo 擷取 forward，在每個 attention 呼叫處切成 piecewise 子圖，交給 Inductor 與 vLLM 的 fusion pass 編譯；接著為一組 batch 大小各擷取一張 CUDA graph，之後每一步 replay，省下逐一 launch kernel 的 CPU 開銷。' },
+      {
+        t: '純 decode：replay 一張 FULL graph', d: '全是 decode 的批次依請求數挑最小能容納的 FULL graph：13 個請求補到 14，連 attention 都在 graph 裡一次 replay。',
+        do(S) {
+          S.label('bdesc', '純 decode：13 個請求'); sq.forEach((id, k) => S.after(k * 40, () => S.show(id)));
+          S.after(700, () => { S.paint('d9', 's', 'cob'); S.ping('d9'); mode(S, 'full'); S.label('res', '13 → 補到 14，replay 一張 FULL graph'); });
+        }
+      },
+      {
+        t: '含 prefill：piecewise graph', d: '含 prefill 的批次依 token 數挑最小能容納的 piecewise graph：300 個 token 補到 320。attention 在各段 graph 之間以 eager 執行，所以任意長度的 prefill 都能混在同一批。',
+        do(S) {
+          S.hide(sq); S.v('d9', 'n'); S.label('bdesc', 'prefill 288 + decode 12 = 300 tokens'); S.show(['mb', 'md', 'mp']);
+          S.after(500, () => { S.paint('p11', 's', 'cob'); S.ping('p11'); mode(S, 'pw'); S.label('res', '300 → 補到 320，piecewise graph，attention 走 eager'); });
+        }
+      },
+      {
+        t: '超過擷取上限：整個走 eager', d: 'Token 數超過最大擷取大小的批次沒有 graph 可用，整個 forward 走 eager。圖中上限以 512 示意，實際依平台而定（例如 SM100 的 prefill graph 預設可到 8192 tokens）；graph 越多越大，擷取越久、KV cache 也越少。',
+        do(S) {
+          S.hide(['mb', 'md', 'mp']); S.v('p11', 'n'); S.label('bdesc', '比最大擷取大小還大的 prefill'); S.show('bb');
+          S.after(400, () => { mode(S, 'eager'); S.label('res', '沒有可用的 graph → 整個 forward 走 eager'); });
+        }
+      },
+      {
+        t: 'FULL_DECODE_ONLY 與最佳化等級', d: 'PD 分離的 decode 節點幾乎只跑 decode，可改用 <code>FULL_DECODE_ONLY</code>：不擷取 piecewise graph，省下記憶體與擷取時間，含 prefill 的批次改走 eager。<code>-O0</code> 不編譯也不用 graph，<code>-O1</code> 只用 piecewise，<code>-O2</code>（預設）是 <code>FULL_AND_PIECEWISE</code>。',
+        do(S) {
+          S.hide('bb'); S.dim(PRE.map((v, k) => 'p' + k)); S.label('bdesc', 'FULL_DECODE_ONLY：同樣 300 tokens 的批次'); S.show(['mb', 'md', 'mp']);
+          mode(S, 'eager'); S.label('res', '不擷取 piecewise graph → 含 prefill 的批次走 eager');
+        }
+      }
+    ]
+  });
+}
+
+{
+  // GPU allocations by tag: [id, x, width, label, colour]
+  const SEG = [['w', 30, 250, 'weights', 'cob'], ['r', 280, 70, 'runtime', 'r3'], ['k', 350, 290, 'kv_cache', 'r2'], ['s', 640, 70, 'workspace', 'r4']];
+  const G = k => 'g' + k, O = k => 'o' + k;
+  const cmd = (S, s) => S.label('cmd', s);
+  VA.add({
+    ch: 'ch-startup', id: 'sleep', h: 432,
+    title: 'Sleep mode：不重啟就讓出 GPU 記憶體',
+    lead: '開啟 <code>--enable-sleep-mode</code> 後，worker 的每筆 GPU 配置都帶著 tag。Sleep 時依 tag 決定備份到 CPU 或直接丟棄，醒來時在原本的虛擬位址重新 map，所以 tensor 指標與 CUDA graph 都不必重建。',
+    alt: 'GPU 記憶體依 weights、runtime、kv_cache、workspace 分段；sleep 時前兩者拷到 pinned CPU、後兩者丟棄，wake_up 時在原位址重新 map；level 2 只丟參數，醒來後由 trainer 寫入新權重',
+    ver: [['--enable-sleep-mode', 'v0.7.0', '，HTTP 與 V1 v0.7.3'], ['依 tag 分段喚醒', 'v0.8.3'], ['Level 0', 'v0.17.0'], ['--enable-nccl-comm-suspend', 'v0.30.0'], ['--sleep-mode-offload-cudagraph', 'v0.32.0'], ['Level 2 其餘狀態照常備份', 'v0.34.0']],
+    build(S) {
+      S.zone('zg', 10, 10, 780, 180, 'GPU 記憶體（CuMemAllocator 依 tag 管理）', 'zC');
+      S.text('cmd', 778, 26, '', { anchor: 'end', size: 12.5, cls: 't-k', c: 'cob' });
+      SEG.forEach(([k, x, w]) => S.box(O(k), x, 60, w, 64, '', { v: 'g' }));
+      SEG.forEach(([k, x, w, l, c]) => S.box(G(k), x, 60, w, 64, l, { v: 's', c, size: 12.5 }));
+      S.box('gf', 710, 60, 60, 64, '空閒', { v: 'g', size: 12 });
+      S.box('other', 30, 60, 740, 64, '訓練或另一個模型正在用這段 GPU 記憶體', { v: 't', c: 'grey', op: 0, size: 13 });
+      S.text('freeT', 400, 150, '實體記憶體交還 driver（文件：可釋放九成以上），虛線是仍保留的虛擬位址', { size: 12.5, anchor: 'middle', op: 0 });
+      S.zone('zc', 10, 206, 780, 110, 'pinned CPU 記憶體', 'zB');
+      S.box('ct', 30, 238, 740, 56, '', { v: 'g' });
+      S.box('cw', 30, 238, 250, 56, 'weights 備份', { v: 's', c: 'cob', op: 0, size: 12.5 });
+      S.box('cr', 280, 238, 70, 56, 'runtime', { v: 's', c: 'r3', op: 0, size: 12 });
+      S.zone('zx', 10, 332, 780, 92, '控制面', 'zA');
+      S.box('api', 24, 356, 210, 52, 'POST /sleep、/wake_up\n需 VLLM_SERVER_DEV_MODE=1', { size: 12 });
+      S.arrow('a_api', [[234, 382], [248, 382]]);
+      S.box('eng', 250, 356, 170, 52, 'EngineCore\n排程中', { size: 12 });
+      S.box('trn', 560, 356, 210, 52, 'Trainer／checkpoint\nreload_weights', { size: 12, op: 0.35 });
+      S.chip('mw', 155, 92, 'weights', { op: 0 });
+      S.chip('mr', 315, 92, 'runtime', { op: 0, c: 'r3' });
+      S.chip('nw', 665, 356, '新權重', { op: 0 });
+    },
+    steps: [
+      { t: '醒著：每筆配置都有 tag', d: 'Worker 以 <code>CuMemAllocator</code>（CUDA VMM 實作的 PyTorch pluggable allocator）配置記憶體，每筆標上 weights、kv_cache、runtime、workspace 等 tag。' },
+      {
+        t: 'Sleep level 1：先暫停，再備份', d: '<code>POST /sleep</code> 經 <code>EngineCore.sleep</code> 先暫停排程（mode 可選 abort、wait、keep），再把 weights 與 runtime 狀態拷到 pinned CPU，所以 CPU RAM 要夠大。',
+        do(S) {
+          cmd(S, 'sleep(level=1)'); S.label('eng', 'EngineCore\n暫停排程'); S.hl(['api', 'eng']);
+          S.show(['mw', 'mr']); S.move('mw', [[155, 266]], 1000); S.move('mr', [[315, 266]], 1000, 150);
+          S.after(1200, () => { S.hide(['mw', 'mr']); S.show(['cw', 'cr']); });
+        }
+      },
+      {
+        t: 'KV cache 與 workspace 直接丟棄', d: 'KV cache 與 workspace 不備份。所有實體記憶體交還 driver，但虛擬位址保留著，這是醒來後指標不變的關鍵。',
+        do(S) { S.hl([]); S.paint([G('k'), G('s')], 's', 'hot'); S.after(700, () => { S.hide([G('w'), G('r'), G('k'), G('s')]); S.show('freeT'); }); }
+      },
+      {
+        t: 'GPU 讓給其他工作', d: '例如 RLHF 的訓練步驟，或輪替上線的另一個模型；vLLM server 不必停掉。',
+        do(S) { S.show('other'); }
+      },
+      {
+        t: 'wake_up：在原位址重新 map', d: '<code>wake_up</code> 在保留的虛擬位址重新配置實體記憶體、拷回備份，tensor 指標與 CUDA graph 都不必重建；KV cache 醒來時是空的，排程恢復。',
+        ms: 1800,
+        do(S) {
+          cmd(S, 'wake_up()'); S.hide(['other', 'freeT']);
+          S.show(['mw', 'mr']); S.hide(['cw', 'cr']); S.move('mw', [[155, 92]], 1000); S.move('mr', [[315, 92]], 1000, 150);
+          S.after(1150, () => {
+            S.hide(['mw', 'mr']); S.show([G('w'), G('r'), G('k'), G('s')]);
+            S.paint(G('k'), 't', 'r2'); S.paint(G('s'), 't', 'r4'); S.label('eng', 'EngineCore\n排程中');
+          });
+        }
+      },
+      {
+        t: 'Sleep level 2：只丟要被覆寫的參數', d: 'Level 2 不備份接下來會被重寫的參數，省下 CPU RAM，適合緊接著更新權重的 RL 流程；v0.34.0 起其餘狀態照常備份。',
+        ms: 1800,
+        do(S) {
+          cmd(S, 'sleep(level=2)'); S.label('eng', 'EngineCore\n暫停排程'); S.show('trn');
+          S.show('mr'); S.move('mr', [[315, 266]], 1000);
+          S.paint([G('w'), G('k'), G('s')], 's', 'hot');
+          S.after(1150, () => { S.hide(['mr', G('w'), G('r'), G('k'), G('s')]); S.show(['cr', 'freeT']); });
+        }
+      },
+      {
+        t: '先喚醒 weights，寫入新權重', d: '<code>wake_up(tags=["weights"])</code> 只 map 權重與其他非延後的 tag（runtime 從 CPU 拷回），KV cache 先不配置；再用 <code>collective_rpc("reload_weights")</code> 或 weight transfer 寫入新權重，峰值記憶體較低。',
+        ms: 2200,
+        do(S) {
+          cmd(S, 'wake_up(tags=["weights"])'); S.hide('freeT');
+          S.paint(G('w'), 't', 'cob'); S.paint(G('s'), 't', 'r4'); S.show([G('w'), G('s')]);
+          S.show('mr'); S.hide('cr'); S.move('mr', [[315, 92]], 900); S.after(950, () => { S.hide('mr'); S.show(G('r')); });
+          S.show('nw'); S.move('nw', [[665, 330], [155, 150], [155, 92]], 1300, 600);
+          S.after(2000, () => { S.hide('nw'); S.paint(G('w'), 's', 'cob'); S.ping(G('w')); });
+        }
+      },
+      {
+        t: '再喚醒 kv_cache，恢復服務', d: '<code>wake_up(tags=["kv_cache"])</code> 配回 KV cache（內容是空的），排程恢復。若有設定 KV connector，它也必須支援 sleep。',
+        do(S) { cmd(S, 'wake_up(tags=["kv_cache"])'); S.paint(G('k'), 't', 'r2'); S.show(G('k')); S.ping(G('k')); S.label('eng', 'EngineCore\n排程中'); S.show('trn', 0.35); }
+      }
+    ]
+  });
+}
+
+{
+  const PH = [['init_device', 'grey'], ['load_model', 'cob'], ['profile', 'r2'], ['KV cache', 'r3'], ['compile／graph', 'r4']];
+  // illustrative phase lengths (units of 1/100 of a cold start), except the instanttensor ratio taken from the doc
+  const ROWS = [
+    ['冷啟動（預設）', [4, 38, 8, 4, 46], '依序初始化裝置、載權重、量峰值記憶體、配 KV cache、編譯與擷取 graph'],
+    ['編譯快取命中', [4, 38, 8, 4, 14], 'torch.compile 結果直接載入；CUDA graph 仍要重新擷取'],
+    ['instanttensor 載入', [4, 1.2, 8, 4, 14], 'Qwen3-30B-A3B 單張 H200：57.4 s → 1.77 s（文件數字）'],
+    ['preload + ipc_cache', [4, 1, 8, 4, 14], 'daemon 已載好並做完後處理，engine 比對 fingerprint 後零拷貝 map'],
+    ['-O0', [4, 38, 8, 4, 0], '不編譯、不擷取 CUDA graph：啟動最快，服務時較慢'],
+    ['snapshot 還原', [14], 'CRIU 還原整個 process tree，跳過整段初始化（experimental）']
+  ];
+  const X0 = 210, U = 5.4, RY = r => 86 + r * 54;
+  const segs = r => ROWS[r][1].map((v, k) => `sg${r}_${k}`).filter((id, k) => ROWS[r][1][k] > 0);
+  const grow = (S, r) => { S.show('row' + r); segs(r).forEach((id, k) => S.after(250 + k * 260, () => S.fill(id, 1))); S.after(250, () => S.show('nt' + r)); };
+  VA.add({
+    ch: 'ch-startup', id: 'startup', h: 420,
+    title: '啟動時間花在哪，又能省掉哪一段',
+    lead: '冷啟動依序做五件事；各種加速手段分別砍掉其中一段。圖中長度只是示意，只有 instanttensor 那一列的數字取自文件。',
+    alt: '六列時間軸：冷啟動的五個階段，以及編譯快取、instanttensor、preload、-O0、snapshot 各自縮短哪一段',
+    ver: [['編譯快取', 'v0.6.5'], ['fastsafetensors', 'v0.8.2'], ['AOT compile 預設開啟', 'v0.17.0'], ['instanttensor', 'v0.18.0'], ['preload daemon + ipc_cache', 'v0.30.0'], ['vllm preload CLI', 'v0.31.0'], ['initialized snapshots', 'v0.31.0']],
+    build(S) {
+      S.text('cap', 24, 24, '長度為示意；instanttensor 的數字取自文件', { size: 12, cls: 't-mute' });
+      PH.forEach(([n, c], k) => { const x = X0 + [0, 108, 222, 304, 404][k]; S.box('lg' + k, x, 48, 14, 14, '', { v: 's', c, rx: 3 }); S.text('lgt' + k, x + 20, 55, n, { size: 12, cls: 't-mute' }); });
+      ROWS.forEach(([name, vals, note], r) => {
+        const y = RY(r), g = S.group('row' + r, 0, 0, { op: r === 0 ? 1 : 0 });
+        S.text('rl' + r, 24, y + 13, name, { size: 12.5, cls: 't-b', parent: g });
+        let x = X0;
+        vals.forEach((v, k) => {
+          if (v > 0) S.bar(`sg${r}_${k}`, x, y, v * U, 26, { c: r === 5 ? 'ok' : PH[k][1], f: r === 0 ? 1 : 0, track: false, rx: 2, parent: g });
+          x += v * U;
+        });
+        S.text('nt' + r, X0, y + 41, note, { size: 12, cls: 't-mute', parent: g, op: r === 0 ? 1 : 0 });
+      });
+    },
+    steps: [
+      { t: '冷啟動：五個階段依序執行', d: '<code>init_device</code> 建通訊 group → <code>load_model</code> 載權重 → <code>profile_run</code> 量峰值記憶體 → 配置 KV cache → torch.compile、warmup、擷取 CUDA graph。EngineCore 最後印出 <code>init engine (profile, create kv cache, warmup model) took X s</code>。' },
+      { t: '第二次啟動：編譯快取命中', d: '編譯結果存在 <code>~/.cache/vllm/torch_compile_cache</code>（預設開），AOT compile 連 Dynamo trace 都跳過；整個目錄可以複製到部署機。CUDA graph 每次啟動仍要重新擷取。', ms: 2000, do(S) { grow(S, 1); } },
+      { t: '換更快的載入格式', d: '<code>--load-format instanttensor</code>（CUDA）以分散式載入、pipelined prefetch 與 direct I/O 讀權重；<code>fastsafetensors</code> 走 GPUDirect Storage。', ms: 2000, do(S) { grow(S, 2); } },
+      { t: '同一台機器重啟：preload', d: '<code>vllm preload</code> 讓每張 GPU 的 <code>WeightCacheDaemon</code> 先載好權重並做完量化後處理；engine 以 <code>--load-format ipc_cache</code> 比對 fingerprint 與 GPU UUID 後零拷貝 map，不符就退回從磁碟載入。', ms: 2000, do(S) { grow(S, 3); } },
+      { t: '-O0：最快啟動', d: '<code>-O0</code> 不編譯、不擷取 CUDA graph，也跳過 FlashInfer autotune；代價是服務時少了 graph 與 fusion，延遲較高。', ms: 2000, do(S) { grow(S, 4); } },
+      { t: 'Initialized snapshot（experimental）', d: '<code>vllm snapshot create</code> 先跑 canary 請求、以 sleep level 2 釋放權重，再用 CRIU 加 cuda-checkpoint 傾印整個 process tree；restore 時跳過整段初始化。只支援 Linux x86-64、單 GPU TP1。', ms: 1800, do(S) { grow(S, 5); } }
+    ]
+  });
+}
+
+{
+  const RY = i => 64 + i * 72, CY = i => RY(i) + 26, RC = i => 'r' + (i + 1);
+  const BUS = 620, MID = 198;
+  const SQ = ['QKV', 'Attention', 'o_proj', 'AR', 'RMSNorm', 'gate/up', '活化函數', 'down', 'AR', 'RMSNorm'];
+  const SX = j => 18 + j * 77;
+  const rows = [0, 1, 2, 3];
+  VA.add({
+    ch: 'ch-par', id: 'tp', h: 416,
+    title: 'Tensor parallel：切開權重，再用 all-reduce 加總',
+    lead: '以 TP=4 的一個 MLP 為例（示意）：權重先依欄切、再依列切，每張卡只算自己那份，最後一次 all-reduce 把部分和加起來。',
+    alt: '4 張 GPU 各持有 1/4 的權重：輸入 X 經 column-parallel 得到輸出切片，再經 row-parallel 得到部分和，最後 all-reduce 加總成完整輸出',
+    ver: [['custom all-reduce', 'v0.3.0'], ['FlashInfer all-reduce', 'v0.17.0', '，v0.29.0 起預設'], ['AR + RMSNorm fusion', 'v0.10.0']],
+    build(S) {
+      const hd = { anchor: 'middle', size: 12, cls: 't-mute' };
+      S.text('h0', 118, 34, '輸入 X\n每卡一份', hd);
+      S.text('h1', 222, 34, 'column-parallel\nQKV、gate/up', hd);
+      S.text('h2', 430, 34, 'row-parallel\no_proj、down', hd);
+      S.text('h3', 551, 34, '部分和', hd);
+      S.text('h4', BUS, 34, 'all-reduce', hd);
+      S.text('h5', 702, 34, '完整輸出', hd);
+      S.arrow('bus', [[BUS, CY(0)], [BUS, CY(3)]], { head: false });
+      for (const i of rows) {
+        const y = RY(i), cy = CY(i);
+        S.box('g' + i, 14, y + 6, 64, 40, `GPU ${i}`, { size: 13, tcls: 't-b' });
+        S.box('x' + i, 92, y, 52, 52, 'X', { v: 't', c: 'cob', tcls: 't-k' });
+        S.arrow('ax' + i, [[144, cy], [166, cy]]);
+        S.box('w1' + i, 168, y, 108, 52, `W1 欄 ${i + 1}/4`, { v: 't', c: RC(i), size: 13 });
+        S.arrow('ay' + i, [[276, cy], [298, cy]]);
+        S.box('y' + i, 300, y, 52, 52, `Y${i}`, { v: 'g', tcls: 't-k' });
+        S.arrow('aw' + i, [[352, cy], [374, cy]]);
+        S.box('w2' + i, 376, y, 108, 52, `W2 列 ${i + 1}/4`, { v: 't', c: RC(i), size: 13 });
+        S.arrow('ap' + i, [[484, cy], [506, cy]]);
+        S.box('p' + i, 508, y, 86, 52, `Z${i} 部分和`, { v: 'g', size: 13 });
+        S.arrow('ab' + i, [[594, cy], [BUS, cy]], { head: false });
+        S.arrow('az' + i, [[BUS, cy], [650, cy]]);
+        S.box('z' + i, 652, y, 100, 52, 'Z（完整）', { v: 'g', size: 13 });
+      }
+      S.text('stT', 18, 346, '一層 decoder 的順序：attention 與 MLP 之後各有一次 all-reduce', { size: 12, cls: 't-mute' });
+      SQ.forEach((n, j) => S.box('sq' + j, SX(j), 360, 70, 40, n, n === 'AR' ? { v: 't', c: 'warn', size: 12, tcls: 't-b' } : { size: 12 }));
+      for (const i of rows) {
+        S.chip('k' + i, 118, CY(i), 'X', { c: RC(i), op: 0 });
+        S.chip('pc' + i, 551, CY(i), `Z${i}`, { c: RC(i), op: 0 });
+        S.chip('zc' + i, BUS, MID, 'Z', { op: 0 });
+      }
+      S.chip('sum', BUS, MID, 'Σ Zi', { op: 0 });
+    },
+    steps: [
+      { t: '每張卡只放 1/4 的權重', d: '以 TP=4 為例（示意）。MLP 的 gate/up 依欄（column）切、down 依列（row）切；attention 的 QKV 依 head 切、o_proj 依列切，所以 attention head 數必須能被 TP 整除。' },
+      {
+        t: '輸入 X 每張卡都有一份', d: '上一層的 all-reduce 結束後，每個 TP rank 都持有同一份完整的 hidden states X。',
+        do(S) { S.hl(rows.map(i => 'x' + i)); S.ping(rows.map(i => 'x' + i)); }
+      },
+      {
+        t: 'column-parallel：各算一段輸出', d: 'X 乘上自己那 1/4 欄，得到輸出的第 i 段 Yi。這一步完全不需要通訊。',
+        ms: 1800,
+        do(S) {
+          S.hl(rows.map(i => 'w1' + i));
+          for (const i of rows) {
+            S.on(['ax' + i, 'ay' + i]); S.show('k' + i); S.label('k' + i, 'X');
+            S.move('k' + i, [[222, CY(i)], [326, CY(i)]], 1100);
+          }
+          S.after(1150, () => { for (const i of rows) { S.hide('k' + i); S.paint('y' + i, 't', RC(i)); } });
+        }
+      },
+      {
+        t: 'row-parallel：得到部分和', d: 'Yi 乘上 down（或 o_proj）對應的 1/4 列，得到和完整輸出同樣形狀、但只含部分和的 Zi。',
+        ms: 1800,
+        do(S) {
+          S.hl(rows.map(i => 'w2' + i));
+          for (const i of rows) {
+            S.on(['ax' + i, 'ay' + i], false); S.on(['aw' + i, 'ap' + i]);
+            S.at('k' + i, 326, CY(i)); S.label('k' + i, `Y${i}`); S.show('k' + i);
+            S.move('k' + i, [[430, CY(i)], [551, CY(i)]], 1100);
+          }
+          S.after(1150, () => { for (const i of rows) { S.hide('k' + i); S.paint('p' + i, 't', RC(i)); } });
+        }
+      },
+      {
+        t: 'all-reduce：把部分和加起來', d: '所有 rank 做一次 all-reduce，每張卡都拿到完整的 Z。<code>CudaCommunicator.all_reduce</code> 依 tensor 大小與硬體挑後端，例如 custom AR、FlashInfer AR、NCCL symm-mem、PyNCCL；啟動 log 會列出實際啟用的後端。',
+        ms: 3200,
+        do(S) {
+          S.hl([]);
+          for (const i of rows) { S.on(['aw' + i, 'ap' + i], false); S.on('ab' + i); S.show('pc' + i); S.move('pc' + i, [[BUS, CY(i)], [BUS, MID]], 1000); }
+          S.on('bus'); S.flow('bus', 2600);
+          S.after(1050, () => { S.hide(rows.map(i => 'pc' + i)); S.show('sum'); });
+          S.after(1750, () => {
+            S.hide('sum');
+            for (const i of rows) { S.show('zc' + i); S.move('zc' + i, [[BUS, CY(i)], [702, CY(i)]], 900); S.on('az' + i); }
+          });
+          S.after(2700, () => { for (const i of rows) { S.hide('zc' + i); S.paint('z' + i, 's', 'cob'); } });
+        }
+      },
+      {
+        t: '每層兩次 all-reduce', d: 'attention 結束（o_proj 之後）一次、MLP 結束（down 之後）一次。custom AR 只支援 2／4／6／8／16 卡，超過 2 卡需要 NVLink 全互連；<code>--disable-custom-all-reduce</code> 可關閉。',
+        do(S) { S.on(['bus', ...rows.map(i => 'ab' + i), ...rows.map(i => 'az' + i)], false); S.hl(['sq3', 'sq8']); S.ping(['sq3', 'sq8'], 'warn'); }
+      },
+      {
+        t: 'AR + RMSNorm 融成一個 kernel', d: '預設的 <code>-O2</code> 下，TP > 1 且為 Hopper／Blackwell 加 FlashInfer（或 ROCm AITER）時，all-reduce 會和後面的 residual add、RMSNorm 融成一個 kernel，少一次 kernel 啟動與記憶體往返。',
+        ms: 2600,
+        do(S) {
+          S.hl([]);
+          S.move('sq4', [[SX(3), 360]], 700); S.hide('sq4');
+          S.after(720, () => { S.label('sq3', 'AR +\nRMSNorm'); S.paint('sq3', 't', 'ok'); S.shift(['sq5', 'sq6', 'sq7', 'sq8', 'sq9'], -77, 0); });
+          S.after(1600, () => { S.move('sq9', [[SX(7), 360]], 700); S.hide('sq9'); });
+          S.after(2320, () => { S.label('sq8', 'AR +\nRMSNorm'); S.paint('sq8', 't', 'ok'); });
+        }
+      }
+    ]
+  });
+}
+
+{
+  const SX = s => 30 + s * 190, TX = t => 120 + t * 70, TY = s => 252 + s * 36;
+  const BC = ['r1', 'r2', 'r3', 'r4', 'warn'];
+  const cell = (s, t) => `tl${s}${t}`;
+  const stages = [0, 1, 2, 3];
+  // batch b enters stage 0 at time t0, then moves one stage per time slot
+  function put(S, b, t0, delay = 0) {
+    for (const s of stages) S.after(delay + s * 320, () => { S.paint(cell(s, t0 + s), 's', BC[b]); S.label(cell(s, t0 + s), `B${b + 1}`); });
+  }
+  function clear(S) { for (const s of stages) for (let t = 0; t < 8; t++) { S.v(cell(s, t), 'g'); S.label(cell(s, t), ''); } }
+  function slot(S, j, b) { S.paint('q' + j, 's', BC[b]); S.label('q' + j, `B${b + 1}`); S.ping('q' + j); }
+  VA.add({
+    ch: 'ch-par', id: 'pp', h: 432,
+    title: 'Pipeline parallel 與 batch queue',
+    lead: '以 PP=4 為例（示意）：層切成 4 段放在 4 張 GPU 上。關鍵在 EngineCore 同時送出好幾個 batch，讓每一段都有事做。',
+    alt: '4 個 pipeline stage 排成一列，下方時間軸顯示一次只送一個 batch 時 GPU 輪流閒置，改用 batch queue 後 4 個 batch 同時在不同 stage 上計算',
+    ver: [['PP（Ray）', 'v0.5.1'], ['V1 multiproc PP', 'v0.9.0'], ['MRV2 消除 pipeline bubble', 'v0.23.0'], ['copy engine 傳輸預設', 'v0.35.0']],
+    build(S) {
+      S.zone('zE', 10, 10, 780, 90, 'EngineCore', 'zB');
+      S.box('sch', 30, 40, 150, 44, 'Scheduler', { tcls: 't-b' });
+      S.text('qL', 196, 62, 'batch queue', { size: 12, cls: 't-mute' });
+      for (let j = 0; j < 5; j++) S.box('q' + j, 300 + j * 66, 40, 58, 44, '', { v: 'g', size: 13, tcls: 't-b', op: j < 4 ? 1 : 0 });
+      S.text('qN', 640, 62, '上限 = 4（PP）', { size: 13, cls: 't-k' });
+      S.arrow('ex', [[95, 84], [95, 126]], { label: 'execute_model（non_block）', at: [103, 106], anchor: 'start' });
+      for (const s of stages) {
+        S.box('s' + s, SX(s), 128, 130, 56, `Stage ${s}（GPU ${s}）\n層 ${16 * s}–${16 * s + 15}${s === 3 ? '、取樣' : ''}`, { size: 13 });
+        if (s < 3) S.arrow('sa' + s, [[SX(s) + 130, 156], [SX(s + 1) - 2, 156]], s === 0 ? { label: 'IntermediateTensors', at: [189, 198] } : {});
+      }
+      S.arrow('ret', [[690, 127], [690, 103]], { label: 'sampled token', at: [698, 114], anchor: 'start' });
+      S.zone('zT', 10, 214, 780, 210, '時間軸（每格 = 一個 stage 的一次 forward，示意）', 'zN');
+      for (const s of stages) {
+        S.text('rl' + s, 30, TY(s) + 15, `Stage ${s}`, { size: 12, cls: 't-mute' });
+        for (let t = 0; t < 8; t++) S.box(cell(s, t), TX(t), TY(s), 62, 30, '', { v: 'g', size: 12, tcls: 't-b' });
+      }
+      S.arrow('tax', [[120, 404], [676, 404]]);
+      S.text('taxL', 684, 404, '時間', { size: 12, cls: 't-mute' });
+      S.text('idleT', 690, 306, '每張 GPU\n只忙 1/4', { size: 12, c: 'hot', op: 0 });
+      S.text('busyT', 690, 306, '穩定後\n4 張都在算', { size: 12, c: 'ok', op: 0 });
+      S.chip('tok', 690, 150, 'token', { op: 0 });
+    },
+    steps: [
+      { t: '層切成 4 段，放在 4 張 GPU', d: '以 PP=4、64 層為例（示意）。每個 stage 只放自己那 16 層的權重，非最後一段只把 <code>IntermediateTensors</code> 傳給下一段。模型必須實作 <code>SupportsPP</code>。' },
+      {
+        t: '一次只送一個 batch：GPU 輪流閒著', d: '如果等 B1 走完 4 個 stage 才排下一個 batch，任何時刻只有一張 GPU 在算，每張卡約 3/4 的時間在等。',
+        ms: 3200,
+        do(S) { S.on('ex'); slot(S, 0, 0); put(S, 0, 0); put(S, 1, 4, 1400); S.after(2700, () => S.show('idleT')); }
+      },
+      {
+        t: 'batch queue：先排下一個 batch', d: 'PP > 1 時 EngineCore 改走 <code>step_with_batch_queue</code>：queue 未滿就先排下一個 batch，以 <code>execute_model(non_block=True)</code> 送出。queue 長度 <code>max_concurrent_batches</code> 等於 PP size。',
+        ms: 2000,
+        do(S) { S.hide('idleT'); [1, 2, 3].forEach((b, k) => S.after(k * 450, () => slot(S, b, b))); }
+      },
+      {
+        t: '4 個 batch 同時在不同 stage', d: 'B1 到 stage 3 時，B2、B3、B4 分別在 stage 2、1、0。Scheduler 不會重排已送出但還沒完成的 token，所以這幾個 batch 能同時在不同 stage 上跑。',
+        ms: 3000,
+        do(S) {
+          clear(S); S.hl(stages.map(s => 's' + s)); S.on(['sa0', 'sa1', 'sa2']);
+          [0, 1, 2, 3].forEach(b => put(S, b, b, b * 420));
+          S.after(2500, () => S.show('busyT'));
+        }
+      },
+      {
+        t: '最後一段取樣，queue 空出一格', d: 'MRV2 的 <code>PPHandler</code> 由最後一個 stage 廣播取樣出的 token。B1 完成、queue 空出一格，立刻排進 B5；v0.23.0 起消除了 pipeline bubble。',
+        ms: 2600,
+        do(S) {
+          S.hl([]); S.on(['sa0', 'sa1', 'sa2'], false);
+          S.show('tok'); S.on('ret'); S.move('tok', [[690, 92]], 900);
+          S.after(950, () => { S.hide('tok'); slot(S, 0, 4); put(S, 4, 4, 200); });
+        }
+      },
+      {
+        t: '開 async scheduling 再多一格', d: '開 async scheduling 時，queue 長度再加 <code>async_scheduling_depth − 1</code>（預設 depth 2），PP=4 就是 5。stage 之間的傳輸由 <code>VLLM_PP_TRANSPORT</code> 決定，NVLink／MNNVL 上預設走 CUDA copy engine（v0.35.0），ROCm 仍用 NCCL。',
+        do(S) { S.on('ret', false); S.show('q4'); S.after(500, () => { S.paint('q4', 's', 'cob'); S.label('q4', 'B6'); S.ping('q4'); }); S.label('qN', '上限 = 4 + 2 − 1'); }
+      }
+    ]
+  });
+}
+
+{
+  const X0 = c => 16 + c * 196, RC = c => 'r' + (c + 1), L = ['A', 'B', 'C', 'D'];
+  const ranks = [0, 1, 2, 3];
+  const toks = ranks.flatMap(c => [0, 1].map(j => ({ c, j, id: `tk${L[c]}${j}` })));
+  const HX = t => X0(t.c) + 58 + t.j * 60;                       // home x of a token
+  const ROUTE = { tkA0: 5, tkA1: 0, tkB0: 2, tkB1: 7, tkC0: 1, tkC1: 4, tkD0: 6, tkD1: 3 };
+  const EX = e => X0(Math.floor(e / 2)) + 48 + (e % 2) * 80;      // expert centre x
+  const HOME_Y = 130, ATT_Y = 186, BAND_Y = 217, EXP_Y = 294;
+  const EC = c => X0(c) + 88;
+  const live = ['A', 'B', 'C'];
+  VA.add({
+    ch: 'ch-par', id: 'dpep', h: 340,
+    title: 'MoE 的 DP attention + EP experts',
+    lead: '大型 MoE（特別是 DeepSeek 這類 MLA 模型）常見的組合：attention 走 DP、expert 走 EP。看 token 怎麼經 all2all 跑到別張卡的 expert 再回來。',
+    alt: '4 個 DP rank 各自算 attention，MoE 層以 all2all 把 token 送到持有對應 expert 的 GPU，算完再送回；閒置的 rank 要跑 dummy batch 陪跑',
+    ver: [['--enable-expert-parallel', 'v0.8.0'], ['DP internal LB', 'v0.8.3'], ['DeepEP HT／LL', 'v0.9.1'], ['all2all auto 預設', 'v0.35.0']],
+    build(S) {
+      S.box('coord', 310, 8, 180, 36, 'DP coordinator', { v: 't', c: 'warn', size: 13, tcls: 't-b' });
+      S.text('coordT', 500, 26, '約每 100 ms 彙整各 rank 負載', { size: 12, cls: 't-mute' });
+      S.arrow('cb', [[400, 44], [400, 56]], { head: false, cls: 'dash' });
+      S.arrow('cbh', [[EC(0), 56], [EC(3), 56]], { head: false, cls: 'dash' });
+      for (const c of ranks) {
+        S.zone('col' + c, X0(c), 64, 176, 266, `GPU ${c}（DP rank ${c}）`, 'zC', { ly: 252, size: 12 });
+        S.arrow('cd' + c, [[EC(c), 56], [EC(c), 75]], { cls: 'dash' });
+        S.box('ec' + c, X0(c) + 12, 76, 152, 36, `EngineCore ${c}`, { size: 13 });
+        S.box('at' + c, X0(c) + 12, 150, 152, 36, 'Attention（DP）', { size: 13 });
+        for (const j of [0, 1]) S.box('e' + (2 * c + j), X0(c) + 12 + j * 80, 250, 72, 44, `E${2 * c + j}`, { size: 13, tcls: 't-k' });
+      }
+      S.box('a2a', 16, 204, 764, 26, 'all2all dispatch', { v: 't', c: 'warn', size: 12, tcls: 't-b' });
+      for (const t of toks) S.chip(t.id, HX(t), HOME_Y, `${L[t.c]}${t.j + 1}`, { c: RC(t.c), size: 12, h: 20 });
+      S.chip('dummy', EC(3), HOME_Y, 'dummy', { v: 'g', size: 12, h: 20, op: 0 });
+      S.text('waveT', 400, HOME_Y, '', { anchor: 'middle', size: 13, cls: 't-b', op: 0 });
+      S.chip('nr', EC(2), HOME_Y, '新請求', { c: 'r3', size: 12, h: 20, op: 0 });
+      for (const c of ranks) S.chip('sw' + c, 400, 56, 'START_DP_WAVE', { c: 'warn', size: 12, h: 20, op: 0 });
+    },
+    steps: [
+      { t: '4 個 DP rank、8 個 expert', d: '以 DP=4、EP=4、8 個 expert 為例（示意）。每個 DP rank 是獨立的 EngineCore，有自己的請求與 KV cache；attention 各算各的，expert 則分散在 4 張卡上，每張 2 個。' },
+      {
+        t: 'Attention：各 rank 各算各的', d: 'MLA 這類模型的 attention 走 DP：每個 rank 只算自己請求的 token，不需要跨卡通訊。',
+        do(S) { S.hl(ranks.map(c => 'at' + c)); for (const t of toks) S.move(t.id, [[HX(t), ATT_Y]], 800); }
+      },
+      {
+        t: 'all2all dispatch：送到 expert 所在的卡', d: 'router 決定每個 token 要去的 expert（圖中簡化成 top-1）。DP > 1 時以 all2all 把 token 送到持有該 expert 的 rank；<code>--all2all-backend auto</code>（v0.35.0 起預設）依硬體挑 backend，多節點常用 DeepEP（HT 偏 prefill、LL 偏 decode）。',
+        ms: 2000,
+        do(S) {
+          S.hl(['a2a']); S.ping('a2a', 'warn');
+          for (const t of toks) { const ex = EX(ROUTE[t.id]); S.move(t.id, [[HX(t), BAND_Y], [ex, BAND_Y], [ex, EXP_Y]], 1500); }
+        }
+      },
+      {
+        t: '本地 expert 計算', d: '每張卡只算送到自己 expert 的 token。EP 且 TP > 1、DP > 1 時，會自動改走 sequence-parallel MoE。',
+        do(S) { const ex = [...Array(8).keys()].map(e => 'e' + e); S.hl(ex); S.ping(ex); }
+      },
+      {
+        t: 'all2all combine：送回原本的 rank', d: 'expert 的輸出再經一次 all2all 送回 token 原本所在的 rank，依 router 權重合併後進入下一層。',
+        ms: 2000,
+        do(S) {
+          S.hl(['a2a']); S.label('a2a', 'all2all combine');
+          for (const t of toks) { const ex = EX(ROUTE[t.id]); S.move(t.id, [[ex, BAND_Y], [HX(t), BAND_Y], [HX(t), HOME_Y]], 1500); }
+        }
+      },
+      {
+        t: '閒置的 rank 也要陪跑', d: 'GPU 3 的請求都結束了，但只要還有 rank 在跑，它就得執行 <code>execute_dummy_batch</code> 陪其他 rank 做 expert collective，否則大家的 all2all 會卡住。',
+        ms: 2200,
+        do(S) {
+          S.hl([]); S.label('a2a', 'all2all'); S.hide(['tkD0', 'tkD1']);
+          S.show('dummy'); S.move('dummy', [[EC(3), BAND_Y], [EC(3), HOME_Y]], 1800);
+          S.ping('ec3', 'warn', 200);
+        }
+      },
+      {
+        t: '全體閒置才結束這一輪 wave', d: '每 <code>--dp-sync-interval</code> 步（預設 16）以 CPU all-reduce 確認是否全體閒置；全部閒置才結束這一輪 wave，dummy batch 也一起停下。',
+        do(S) {
+          S.hide([...toks.filter(t => live.includes(L[t.c])).map(t => t.id), 'dummy']);
+          S.after(500, () => { S.label('waveT', '全部閒置：這一輪 wave 結束'); S.show('waveT'); });
+        }
+      },
+      {
+        t: '新請求叫醒所有 rank', d: '閒置的 engine 收到新請求時，經 DP coordinator 廣播 <code>START_DP_WAVE</code> 叫醒其他 rank。coordinator 也會發布各 engine 的 waiting、running 與 KV 使用率（有變化時約每 100 ms，否則每 5 秒），前端據此挑 rank。',
+        ms: 3000,
+        do(S) {
+          S.hide('waveT'); S.show('nr'); S.hl(['ec2']);
+          S.after(600, () => { S.on(['cd2', 'cb']); S.move('nr', [[EC(2), 56], [400, 56], [400, 44]], 900); });
+          S.after(1550, () => {
+            S.hide('nr'); S.hl(['coord']); S.on(['cbh', 'cd0', 'cd1', 'cd3']);
+            for (const c of ranks) { S.show('sw' + c); S.move('sw' + c, [[EC(c), 56], [EC(c), 94]], 900); }
+          });
+          S.after(2500, () => {
+            for (const c of ranks) S.hide('sw' + c);
+            S.hl(ranks.map(c => 'ec' + c)); S.label('waveT', 'START_DP_WAVE：開始新一輪'); S.show('waveT');
+          });
+        }
+      }
+    ]
+  });
+}
+
+{
+  const X0 = c => 16 + c * 196, SL = (c, j) => X0(c) + 8 + j * 56;
+  const gpus = [0, 1, 2, 3];
+  const LOAD = [80, 80, 80, 360, 80, 80, 160, 80];            // tokens per logical expert (示意)
+  const G0 = [160, 440, 160, 240], MAXL = 500;
+  // redundant slot of each GPU after rebalancing: [logical expert, tokens per copy]
+  const COPY = [[3, 90], [6, 80], [3, 90], [3, 90]];
+  const SRC = e => [SL(Math.floor(e / 2), e % 2) + 25, 66];
+  VA.add({
+    ch: 'ch-par', id: 'eplb', h: 304,
+    title: 'EPLB：把熱門 expert 複製到別張卡',
+    lead: 'MoE 的 router 常常偏好少數 expert，讓某張卡變成整步的瓶頸。EPLB 依實測負載把熱門 expert 複製到 redundant slot，再重排映射（數字為示意）。',
+    alt: '4 張 GPU 各有 2 個 expert 與 1 個 redundant slot；E3 太熱讓 GPU 1 超載，EPLB 把 E3 複製到其他 3 張卡、E6 複製到 GPU 1 後，4 張卡負載持平',
+    ver: [['EPLB', 'v0.9.2'], ['async EPLB', 'v0.12.0', '，v0.23.0 起預設'], ['MRV2 支援', 'v0.19.0'], ['migration batching', 'v0.32.0']],
+    build(S) {
+      for (const c of gpus) {
+        S.zone('gz' + c, X0(c), 12, 176, 184, `GPU ${c}`, 'zC', { size: 12 });
+        for (const j of [0, 1]) S.box('e' + (2 * c + j), SL(c, j), 40, 50, 52, `E${2 * c + j}`, { size: 13, tcls: 't-k' });
+        S.box('rs' + c, SL(c, 2), 40, 50, 52, '', { v: 'g', size: 12 });
+        S.bar('ld' + c, X0(c) + 8, 124, 160, 16, { c: 'cob', f: 0 });
+        S.text('lt' + c, X0(c) + 8, 160, '負載 —', { size: 12, cls: 't-k' });
+      }
+      S.text('rsT', X0(0) + 8, 108, '虛線格：redundant slot', { size: 12, cls: 't-mute' });
+      S.box('st', 16, 214, 360, 52, 'EplbState\n累計最近 window_size = 1000 步的負載', { size: 13 });
+      S.arrow('sp', [[376, 240], [422, 240]]);
+      S.box('pl', 424, 214, 356, 52, '每 step_interval = 3000 步\n重算映射、搬移權重', { size: 13 });
+      S.text('maxT', 400, 288, '', { anchor: 'middle', size: 14, cls: 't-k', op: 0 });
+      gpus.forEach(c => S.chip('m' + c, ...SRC(COPY[c][0]), `E${COPY[c][0]}`, { c: 'cob', op: 0 }));
+    },
+    steps: [
+      { t: '8 個 expert、4 張 GPU', d: '以 EP=4、8 個 logical expert、每張卡 1 個 redundant slot 為例（示意）。開 EP 後每張卡放固定幾個 expert；redundant slot 預留給熱門 expert 的副本。' },
+      {
+        t: 'token 分布不均', d: 'router 偏好 E3，GPU 1 一步要處理 440 個 token；其他卡算完只能等它，整個 all2all 被最慢的卡拖住。',
+        do(S) {
+          LOAD.forEach((n, e) => S.label('e' + e, `E${e}\n${n}`));
+          S.paint('e3', 't', 'hot');
+          for (const c of gpus) { S.fill('ld' + c, G0[c] / MAXL); S.label('lt' + c, `負載 ${G0[c]}`); }
+          S.barc('ld1', 'hot');
+          S.label('maxT', '最慢的卡：GPU 1，440 個 token'); S.show('maxT');
+        }
+      },
+      {
+        t: 'EplbState 持續記錄', d: '<code>EplbState</code> 每步累計各 physical expert 處理的 token 數，取最近 <code>window_size</code>（預設 1000）步的紀錄做決策。',
+        do(S) { S.hl(['st']); S.ping('st'); }
+      },
+      {
+        t: '每 3000 步重算映射', d: '每 <code>step_interval</code>（預設 3000）步，依改編自 DeepSeek EPLB 的 policy 重算 physical → logical 映射：E3 分成 4 份、E6 分成 2 份。async 模式（v0.23.0 起預設）在背景計算，v0.35.0 起放在常駐的 CPU subprocess。',
+        do(S) { S.hl(['pl']); S.on('sp'); S.ping('pl'); S.paint(gpus.map(c => 'rs' + c), 't', 'warn'); }
+      },
+      {
+        t: '搬移權重到 redundant slot', d: '把 E3 的權重複製到 GPU 0、2、3 的 redundant slot，E6 複製到 GPU 1；之後選到這兩個 expert 的 token 會分散到各副本。',
+        ms: 2000,
+        do(S) {
+          S.hl([]); S.on('sp', false);
+          for (const c of gpus) { S.show('m' + c); S.move('m' + c, [[SL(c, 2) + 25, 66]], 1200); }
+          S.after(1250, () => {
+            for (const c of gpus) { S.hide('m' + c); S.label('rs' + c, `E${COPY[c][0]} 副本`); S.paint('rs' + c, 't', 'cob'); }
+          });
+        }
+      },
+      {
+        t: '負載拉平', d: '最慢的卡從 440 降到 250 個 token（示意）。代價是記憶體：DeepSeek-V3 每個 rank 每多一個 redundant expert 約 2.4 GB；文件建議大規模部署用 32 個 redundant expert。',
+        do(S) {
+          S.label('e3', 'E3\n90'); S.label('e6', 'E6\n80'); S.v('e3', 'n');
+          for (const c of gpus) {
+            S.label('rs' + c, `E${COPY[c][0]} 副本\n${COPY[c][1]}`);
+            S.fill('ld' + c, 250 / MAXL); S.barc('ld' + c, 'ok'); S.label('lt' + c, '負載 250');
+          }
+          S.label('maxT', '最慢的卡：250 個 token，4 張持平');
+        }
+      }
+    ]
+  });
+}
+
+{
+  const ranks = [0, 1, 2, 3], RC = i => 'r' + (i + 1), NT = 12;
+  const DY = i => 54 + i * 56, KX = j => 100 + j * 36;               // DCP rows / KV cells
+  const PY = i => 118 + i * 48, CX = j => 100 + j * 76;              // PCP rows / prompt chunks
+  const kv = (i, j) => `kv${i}_${j}`, fk = (i, j) => `fk${i}_${j}`;
+  const OWN = j => (j < 4 ? j : 7 - j);                               // PCP rank that owns chunk j
+  const MERGE_Y = 155;
+  VA.add({
+    ch: 'ch-par', id: 'cp', h: 330,
+    title: 'Context parallel：DCP 與 PCP',
+    lead: '長 context 的兩種切法：DCP 在 decode 時把 KV cache 依 token 分散到各 rank，PCP 把一段長 prompt 的 prefill 切給多組 GPU。',
+    alt: 'DCP：4 張卡原本各存一份完整 KV，改成依 token 交錯各存 1/4，decode 時各算 partial attention 再以 LSE 合併；PCP：長 prompt 切成 8 塊，每個 rank 拿頭尾各一塊，KV 再以 all-gather 收齊',
+    ver: [['DCP', 'v0.10.2'], ['DCP a2a 合併', 'v0.18.0'], ['PCP', 'v0.12.0', '，仍在開發中'], ['DCP ShardQ', 'v0.35.0']],
+    build(S) {
+      // DCP
+      const D = S.group('D');
+      S.text('dh', 100, 32, 'KV cache（每格一個 token，示意 12 個）', { size: 12, cls: 't-mute', parent: D });
+      for (const i of ranks) {
+        S.box('dg' + i, 16, DY(i), 70, 34, `GPU ${i}`, { size: 13, tcls: 't-b', parent: D });
+        for (let j = 0; j < NT; j++) S.box(kv(i, j), KX(j), DY(i) + 2, 30, 30, `t${j}`, { v: 't', c: 'cob', size: 12, rx: 4, parent: D });
+        S.box('pa' + i, 560, DY(i), 120, 34, `O${i}、LSE${i}`, { v: 'g', size: 12, parent: D });
+        S.arrow('pm' + i, [[680, DY(i) + 17], [698, MERGE_Y]], { parent: D });
+        S.chip('q' + i, 93, DY(i) + 17, 'q', { op: 0, parent: D });
+        S.chip('o' + i, 620, DY(i) + 17, `O${i}`, { c: RC(i), op: 0, parent: D });
+      }
+      S.box('mg', 700, MERGE_Y - 40, 84, 80, 'LSE 加權\n合併', { v: 'g', size: 12, parent: D });
+      S.text('dupT', 100, 284, '4 張卡各存一份完整 KV：同一份資料重複 4 次', { size: 13, c: 'hot', cls: 't-b', parent: D });
+      S.text('okT', 100, 284, '每個 token 只存在一個 rank：KV 容量 × 4，不多用 GPU', { size: 13, c: 'ok', cls: 't-b', op: 0, parent: D });
+      // PCP
+      const P = S.group('P', 0, 0, { op: 0 });
+      S.text('ph', 100, 32, '一段長 prompt 切成 8 塊（PCP=4，示意）', { size: 12, cls: 't-mute', parent: P });
+      for (let j = 0; j < 8; j++) S.box('pc' + j, CX(j), 46, 70, 34, `C${j}`, { v: 't', c: 'cob', size: 13, tcls: 't-k', parent: P });
+      S.text('qh', 100, 103, '自己的 Q', { size: 12, cls: 't-mute', parent: P });
+      S.text('kh', 290, 103, 'KV（all-gather 後）', { size: 12, cls: 't-mute', parent: P });
+      for (const i of ranks) {
+        S.box('pg' + i, 16, PY(i), 76, 34, `PCP rank ${i}`, { size: 12, tcls: 't-b', parent: P });
+        for (let j = 0; j < 8; j++) S.box(fk(i, j), 290 + j * 30, PY(i) + 5, 26, 24, '', { v: 'g', rx: 4, parent: P });
+      }
+      S.text('gpuT', 560, 205, 'GPU 數 = PCP × TP\n（DCP 不增加 GPU）', { size: 13, cls: 't-b', op: 0, parent: P });
+    },
+    steps: [
+      { t: 'MLA 只有 1 個 KV head：每張卡一份完整 KV', d: 'TP 切不開只有 1 個 head 的 KV：TP=4 時每張卡都存同一份完整的 KV cache，等於 4 份重複（圖中以 12 個 token 示意）。' },
+      {
+        t: 'DCP：KV 依 token 交錯切分', d: '<code>-dcp 4</code> 重用同一組 TP rank，不多用 GPU。每個 token 的 KV 只存在一個 rank（交錯粒度 <code>--cp-kv-cache-interleave-size</code>，預設 1）；DCP 必須 ≤ TP ÷ KV head 數，例如 DeepSeek-R1 用 <code>-tp 8 -dcp 8</code>。',
+        do(S) {
+          for (const i of ranks) for (let j = 0; j < NT; j++) {
+            if (j % 4 === i) S.paint(kv(i, j), 't', RC(i)); else S.hide(kv(i, j));
+          }
+          S.hide('dupT'); S.show('okT');
+        }
+      },
+      {
+        t: 'Decode：各 rank 算 partial attention', d: '新 token 的 query 送到每個 rank（<code>--dcp-q-replicate</code> 可省掉 query 的 all-gather），各 rank 只對本地那 1/4 的 KV 算 attention，得到 partial 輸出與 LSE（log-sum-exp）。',
+        ms: 2000,
+        do(S) {
+          for (const i of ranks) { S.show('q' + i); S.move('q' + i, [[553, DY(i) + 17]], 1300); }
+          S.after(1350, () => { for (const i of ranks) { S.hide('q' + i); S.paint('pa' + i, 't', RC(i)); } });
+        }
+      },
+      {
+        t: '以 LSE 加權合併', d: '各 rank 的 partial 結果依 LSE 重新加權後相加，等同對完整 KV 算 attention。合併走 all-gather + reduce-scatter（<code>ag_rs</code>）或 all-to-all（<code>a2a</code>，v0.18.0）；attention backend 必須能回傳 LSE。',
+        ms: 1800,
+        do(S) {
+          S.on(ranks.map(i => 'pm' + i));
+          for (const i of ranks) { S.show('o' + i); S.move('o' + i, [[742, MERGE_Y]], 1000); }
+          S.after(1050, () => { for (const i of ranks) S.hide('o' + i); S.paint('mg', 's', 'cob'); S.label('mg', 'attention\n輸出'); S.ping('mg'); });
+        }
+      },
+      {
+        t: 'PCP：prefill 切成頭尾配對', d: '<code>-pcp 4</code>（v0.12.0，仍在開發中）把一段 prefill 切成 8 塊，rank i 拿第 i 塊和第 7−i 塊（DualChunkSwap），讓 causal attention 的計算量平均；decode 則不切。',
+        ms: 2000,
+        do(S) {
+          S.hide('D'); S.show('P');
+          for (let j = 0; j < 8; j++) S.paint('pc' + j, 't', RC(OWN(j)));
+          S.after(400, () => ranks.forEach(i => {
+            S.move('pc' + i, [[CX(i), 90], [100, PY(i)]], 1100, i * 120);
+            S.move('pc' + (7 - i), [[CX(7 - i), 90], [180, PY(i)]], 1100, i * 120);
+          }));
+        }
+      },
+      {
+        t: 'partial Q、full KV', d: '各 rank 只算自己那兩塊的 Q；新 token 的 KV 以 all-gather 收齊，每個 rank 都看得到完整的 KV（實心格是自己算的，其餘依顏色來自對應的 rank）。PCP 會讓 GPU 數再乘上 PCP（DCP 不會）；MRV2 的 PCP 只支援 MLA。',
+        ms: 1800,
+        do(S) {
+          for (const i of ranks) for (let j = 0; j < 8; j++) S.after(j * 90, () => S.paint(fk(i, j), OWN(j) === i ? 's' : 't', RC(OWN(j))));
+          S.after(800, () => S.show('gpuT'));
+        }
+      }
+    ]
+  });
+}
+
+{
+  const U = 1.6, X = t => 130 + t * U;
+  const L1C = 106, L1M = 142, L2C = 222, L2M = 258, LH = 30;
+  // [start, end, lane, label, variant, colour]
+  const NO = [
+    [0, 60, 'c', 'Attention', 't', 'cob'], [60, 100, 'm', 'dispatch', 't', 'warn'], [100, 160, 'c', 'Experts', 's', 'cob'], [160, 200, 'm', 'combine', 's', 'warn'],
+    [200, 260, 'c', 'Attention', 't', 'cob'], [260, 300, 'm', 'dispatch', 't', 'warn'], [300, 360, 'c', 'Experts', 's', 'cob'], [360, 400, 'm', 'combine', 's', 'warn']
+  ];
+  const IDLE = [[60, 100], [160, 200], [260, 300], [360, 400]];
+  const DB = [
+    [0, 30, 'c', 'A', 't', 'r1'], [30, 60, 'c', 'B', 't', 'r2'], [30, 50, 'm', 'A', 't', 'r1'], [60, 90, 'c', 'A', 's', 'r1'], [60, 80, 'm', 'B', 't', 'r2'],
+    [90, 120, 'c', 'B', 's', 'r2'], [90, 110, 'm', 'A', 's', 'r1'], [120, 150, 'c', 'A', 't', 'r1'], [120, 140, 'm', 'B', 's', 'r2'], [150, 180, 'c', 'B', 't', 'r2'],
+    [150, 170, 'm', 'A', 't', 'r1'], [180, 210, 'c', 'A', 's', 'r1'], [180, 200, 'm', 'B', 't', 'r2'], [210, 240, 'c', 'B', 's', 'r2'], [210, 230, 'm', 'A', 's', 'r1'], [240, 260, 'm', 'B', 's', 'r2']
+  ];
+  VA.add({
+    ch: 'ch-par', id: 'dbo', h: 336,
+    title: 'DBO：兩個 micro-batch 輪流算與傳',
+    lead: 'MoE 的 all2all 期間 GPU 的計算單元在等。Dual batch overlap 把 batch 切成兩半輪流執行，讓一半在通訊時另一半在計算（時間為示意）。',
+    alt: '上方時間軸是沒有 DBO 的兩層 MoE，計算單元在 dispatch 與 combine 時閒置；下方 DBO 把 batch 切成 A、B 兩半交錯執行，總時間縮短',
+    ver: [['DBO', 'v0.11.0'], ['--ubatch-size', 'v0.14.0'], ['MRV2 支援', 'v0.30.0'], ['all-reduce-overlap', 'v0.35.0']],
+    build(S) {
+      S.box('bat', 130, 22, 300, 40, '一個 batch（N 個 token）', { size: 13 });
+      S.box('ubA', 130, 22, 146, 40, 'ubatch A（thread 1）', { v: 't', c: 'r1', size: 12, op: 0 });
+      S.box('ubB', 130, 22, 146, 40, 'ubatch B（thread 2）', { v: 't', c: 'r2', size: 12, op: 0 });
+      S.chip('rq1', 500, 30, 'DP > 1 + EP', { c: 'ok', op: 0 });
+      S.chip('rq2', 680, 30, 'DeepEP／nixl_ep／mooncake_ep', { c: 'ok', op: 0 });
+      S.chip('rq3', 526, 62, '不支援 LoRA、PP、PCP', { c: 'hot', op: 0 });
+      S.text('h1', 20, 92, '無 DBO', { size: 13, cls: 't-b' });
+      S.text('h2', 20, 208, 'DBO', { size: 13, cls: 't-b' });
+      [['l1c', L1C, '計算'], ['l1m', L1M, '通訊'], ['l2c', L2C, '計算'], ['l2m', L2M, '通訊']].forEach(([id, y, n]) => {
+        S.text(id, 20, y + LH / 2, n, { size: 12, cls: 't-mute' });
+        S.zone(id + 'z', 128, y - 2, 644, LH + 4, '', 'zN', { rx: 4 });
+      });
+      NO.forEach(([a, b, ln, n, v, c], k) => S.box('n' + k, X(a), ln === 'c' ? L1C : L1M, (b - a) * U, LH, n, { v, c, size: 12 }));
+      IDLE.forEach(([a, b], k) => S.box('id' + k, X(a), L1C, (b - a) * U, LH, '等待', { v: 'g', size: 12 }));
+      DB.forEach(([a, b, ln, n, v, c], k) => S.box('d' + k, X(a), ln === 'c' ? L2C : L2M, (b - a) * U, LH, n, { v, c, size: 12, tcls: 't-b', op: 0 }));
+      S.arrow('e1', [[X(400), 98], [X(400), 178]], { head: false, cls: 'dash' });
+      S.arrow('e2', [[X(260), 214], [X(260), 294]], { head: false, cls: 'dash', op: 0 });
+      S.text('gainT', X(260) + 16, L2C + 33, '同樣的工作提早完成\n約少 35%（示意）', { size: 13, cls: 't-b', c: 'ok', op: 0 });
+      S.arrow('tax', [[130, 308], [770, 308]]);
+      S.text('taxL', 770, 324, '時間（示意）', { anchor: 'end', size: 12, cls: 't-mute' });
+      S.text('lg', 130, 324, '淺色 = attention／dispatch，深色 = experts／combine', { size: 12, cls: 't-mute' });
+    },
+    steps: [
+      { t: 'MoE 每層要等兩次 all2all', d: '以兩層 MoE 為例（時間為示意）。沒有 DBO 時，dispatch 與 combine 的 all2all 進行期間，GPU 的計算單元只能空等。' },
+      {
+        t: '計算單元有一段時間在等', d: '小 batch 的 decode 尤其明顯：all2all 的延遲和計算差不多長，計算單元有很大一段時間閒置。',
+        do(S) { const ids = IDLE.map((_, k) => 'id' + k); S.paint(ids, 't', 'hot'); S.ping(ids, 'hot'); }
+      },
+      {
+        t: '切成兩個 micro-batch', d: '開 <code>--enable-dbo</code> 後，<code>UBatchRunner</code> 把 batch 切成兩半，各交給一條 CPU thread。只有 decode 的 batch 超過 <code>--dbo-decode-token-threshold</code>（32）、含 prefill 的超過 <code>--dbo-prefill-token-threshold</code>（512）個 token 才會切。',
+        do(S) { S.hide('bat'); S.show(['ubA', 'ubB']); S.at('ubB', 284, 22); }
+      },
+      {
+        t: '輪流：一個算、一個傳', d: 'A 在做 dispatch 時 B 正在算 attention；A 算 experts 時 B 在做 dispatch。兩條 thread 在 dispatch／combine 處交棒，通訊被計算蓋掉。',
+        ms: 3200,
+        do(S) { DB.map((d, k) => [d[0], k]).sort((p, q) => p[0] - q[0]).forEach(([a, k]) => S.after(a * 10, () => { S.show('d' + k); S.ping('d' + k, 'cob'); })); }
+      },
+      {
+        t: '同樣的工作提早完成', d: '計算單元幾乎不再空等，圖中總時間約少 35%（示意）。DBO 可以 capture full CUDA graph；v0.35.0 起純 TP（DP=1、不開 EP）時改在 all-reduce 處重疊（all-reduce-overlap）。',
+        do(S) { S.show(['e2', 'gainT']); S.on(['e1', 'e2'], 'ok'); }
+      },
+      {
+        t: '使用條件', d: 'dispatch-combine-overlap 需要 DP > 1 且開 EP，all2all 須為 DeepEP LL／HT、<code>nixl_ep</code> 或 <code>mooncake_ep</code>（ROCm 另可用 <code>allgather_reducescatter</code>）；也不支援 hybrid 模型、encoder-decoder 與 PIECEWISE CUDA graph。',
+        ms: 1800,
+        do(S) { ['rq1', 'rq2', 'rq3'].forEach((id, k) => S.after(k * 350, () => S.show(id))); }
+      }
+    ]
+  });
+}
+
+{
+  const X = i => 24 + i * 76;
+  // token boxes on the GPU-side sequence: id, position, text, variant, colour, start visible
+  const SEQ = [
+    ['t0', 0, 'The', 's', 'r1', 1], ['t1', 1, 'cat', 's', 'r1', 1], ['t2', 2, 'sat', 't', 'r1', 1],
+    ['d3', 3, 'on', 't', 'warn', 1], ['d4', 4, 'the', 't', 'warn', 1], ['d5', 5, 'mat', 't', 'warn', 1],
+    ['n5', 5, 'rug', 't', 'r1', 0], ['e6', 6, 'and', 't', 'warn', 0], ['e7', 7, 'slept', 't', 'warn', 0], ['e8', 8, '.', 't', 'warn', 0]
+  ];
+  const PRED = [[3, 'on'], [4, 'the'], [5, 'rug'], [6, '.']];
+  const VERD = [[3, '接受'], [4, '接受'], [5, '補正'], [6, '未用']];
+  const P = ['p3', 'p4', 'p5', 'p6'], V = ['v3', 'v4', 'v5', 'v6'];
+  VA.add({
+    ch: 'ch-spec', id: 'specdec', h: 420,
+    title: '一步投機解碼：propose → verify → accept／reject',
+    lead: 'Drafter 先猜 K 個 draft token，target 模型一次 forward 驗證 K+1 個位置，被接受的 token 一次輸出。圖中 K=3，句子只是示意；省下的是 decode latency，batch 越小、越 memory-bound 收益越大。',
+    alt: 'Drafter 猜出 on、the、mat 三個 draft，target 一次 forward 驗證後接受 on、the，拒絕 mat 並補正為 rug，scheduler 再扣回被拒的 token',
+    ver: [['EAGLE／EAGLE-3', 'v0.8.3／v0.8.5'], ['MTP', 'v0.9.0'], ['n-gram', 'v0.7.3', '，GPU 版 v0.18.0'], ['suffix', 'v0.11.1'], ['draft model', 'v0.15.0'], ['DFlash', 'v0.20.0'], ['DSpark', 'v0.25.0'], ['Dynamic SD', 'v0.24.0'], ['adaptive verification', 'v0.30.0', '（所有 model-based 方法）']],
+    build(S) {
+      S.zone('zB', 10, 10, 780, 120, 'EngineCore', 'zB');
+      S.zone('zC', 10, 150, 780, 260, 'GPU worker（MRV2）', 'zC');
+      S.text('nctL', 24, 48, 'num_computed_tokens', { size: 12, cls: 't-mute t-b' });
+      S.text('nctV', 24, 84, '2', { size: 26, cls: 't-k' });
+      S.text('svL', 200, 48, 'Scheduler 看到的 draft', { size: 12, cls: 't-mute t-b' });
+      for (let i = 0; i < 3; i++) S.box('sv' + i, 200 + i * 58, 64, 50, 30, '-1', { size: 13, v: 't', c: 'grey' });
+      S.text('stat', 390, 79, 'drafted +3、accepted +2', { size: 13, cls: 't-b', op: 0 });
+      S.box('sched', 610, 36, 166, 62, 'Scheduler');
+      S.arrow('a_down', [[730, 98], [730, 262], [472, 262]], { label: 'SchedulerOutput（1+K）', at: [600, 282] });
+      S.arrow('a_up', [[548, 317], [770, 317], [770, 100]], { label: 'ModelRunnerOutput', at: [650, 336] });
+      for (const [id, i, w, v, c, vis] of SEQ) S.box(id, X(i), 180, 66, 34, w, { v, c, op: vis, size: 14 });
+      S.text('kNote', 480, 166, 'batch 大時 K=1（示意）', { size: 12, cls: 't-b', c: 'warn', op: 0 });
+      S.box('drafter', 24, 240, 136, 44, 'Drafter\nEAGLE／MTP…', { size: 12.5 });
+      S.box('target', 176, 240, 294, 44, 'Target model（一次 forward）', { size: 13 });
+      S.box('rs', 24, 298, 136, 44, 'Rejection\nSampler', { size: 13 });
+      PRED.forEach(([i, w]) => S.box('p' + i, X(i), 300, 66, 34, w, { op: 0, size: 14 }));
+      VERD.forEach(([i, w]) => S.text('v' + i, X(i) + 33, 352, w, { anchor: 'middle', size: 12, cls: 't-b', op: 0 }));
+      S.text('res', 176, 386, '本步產出 3 個 token：on、the、rug', { size: 13, cls: 't-b', op: 0 });
+      S.chip('soc', 730, 110, 'SchedulerOutput', { op: 0 });
+      S.chip('moc', 560, 317, 'accepted 2', { op: 0, c: 'ok' });
+    },
+    steps: [
+      { t: '上一步留下 3 個 draft', d: '序列已有 The、cat，上一步取樣出 sat，drafter 也猜好了 on、the、mat。真正的 draft id 留在 GPU 的 <code>req_states.draft_tokens</code>；在 async scheduling 下，scheduler 只看到 <code>[-1]*K</code> 的 placeholder。' },
+      {
+        t: '排程 1+K 個 token', d: 'Running 請求本步排 sat 加 3 個 draft，共 4 個位置（<code>scheduled_spec_decode_tokens</code>）；<code>allocate_slots</code> 另外保留 lookahead slot 給 drafter 寫自己的 KV。Scheduler 先把 <code>num_computed_tokens</code> 往前推 4（2 → 6）。',
+        ms: 1600,
+        do(S) { S.hl(['sched', 't2', 'd3', 'd4', 'd5']); S.label('nctV', '6'); S.on('a_down'); S.show('soc'); S.move('soc', [[730, 262], [540, 262]], 1100); S.after(1150, () => S.hide('soc')); }
+      },
+      {
+        t: 'Target 一次 forward 驗 4 個位置', d: '<code>combine_sampled_and_draft_tokens</code> 在 GPU 上把 sat 與 3 個 draft 組成輸入，target 一次 forward 就得到每個位置的下一個 token：on、the、rug，以及最後的 bonus 位置。',
+        do(S) { S.on('a_down', false); S.hl(['target', 't2', 'd3', 'd4', 'd5']); S.show(P); S.ping(P); }
+      },
+      {
+        t: 'RejectionSampler 逐位置比對', d: 'on、the 與 target 一致，被接受；mat 被拒絕，改用 target 在該位置的 rug。拒絕發生後，bonus 位置就用不到。本步一次產出 3 個 token。',
+        do(S) { S.hl(['rs']); S.paint(['p3', 'p4', 'd3', 'd4'], 't', 'ok'); S.paint('d5', 't', 'hot'); S.paint('p5', 's', 'cob'); S.dim('p6'); S.show([...V, 'res']); }
+      },
+      {
+        t: '在 GPU 上直接回退', d: '<code>post_update</code> 直接在 GPU 上回退 <code>num_computed_tokens</code>，不需要 CPU 同步；mat 寫進 KV cache 的 slot 下一步直接覆寫。序列變成 The cat sat on the rug。',
+        do(S) { S.hl([]); S.paint(['t2', 'd3', 'd4'], 's', 'r1'); S.hide(['d5', ...P, ...V, 'res']); S.show('n5'); S.ping('n5'); }
+      },
+      {
+        t: 'Drafter 提出下一步的 draft', d: '接著呼叫 <code>speculator.propose()</code>，在 rug 後面猜出 and、slept、. 三個 draft，同樣留在 GPU。只有 batch 裡有結構化輸出時，draft id 才會非同步拷回 CPU 給 grammar 驗證。',
+        do(S) { S.hl(['drafter']); S.show(['e6', 'e7', 'e8']); S.ping(['e6', 'e7', 'e8']); }
+      },
+      {
+        t: 'Scheduler 扣回被拒的 token', d: '<code>update_from_output</code> 執行 <code>num_computed_tokens -= num_rejected</code>（6 → 5），並累計 drafted／accepted 給 <code>vllm:spec_decode_*</code> 指標。下一步再排 rug 加 3 個 draft。',
+        ms: 1600,
+        do(S) { S.hl(['sched']); S.on('a_up'); S.show('moc'); S.move('moc', [[770, 317], [770, 110]], 1100); S.after(1150, () => { S.hide('moc'); S.label('nctV', '5'); S.show('stat'); }); }
+      },
+      {
+        t: 'Batch 變大就少猜幾個', d: 'Batch 變大後，驗證多出來的計算會吃掉收益。Dynamic SD（v0.24.0）用 <code>num_speculative_tokens_per_batch_size</code> 依 batch size 查表決定 K；adaptive verification（v0.30.0）再依每個 draft slot 的存活機率裁掉不值得驗證的位置。',
+        do(S) { S.on('a_up', false); S.hl([]); S.dim(['e7', 'e8']); S.show('kNote'); }
+      }
+    ]
+  });
+}
+
+{
+  const MS = ['get_num_new_matched_tokens', 'update_state_after_alloc', 'build_connector_meta', 'update_connector_output', 'request_finished'];
+  const MW = ['pre_forward', 'wait_for_layer_load', 'save_kv_layer', 'post_forward'];
+  const WX = [10, 406], CX = w => WX[w] + 97;
+  const m = i => 'm' + i, h = (w, i) => `h${w}_${i}`, hw = i => [h(0, i), h(1, i)];
+  const cells = (a, b) => [0, 1].flatMap(w => Array.from({ length: b - a }, (_, j) => `k${w}_${a + j}`));
+  const step = (S, ids, done) => { if (done) S.paint(done, 't', 'cob'); S.paint(ids, 's', 'cob'); };
+  VA.add({
+    ch: 'ch-kv', id: 'connector', h: 460,
+    title: 'KV connector：同一個 class，兩個角色',
+    lead: 'KV 從外部進來或送出去，都由 KV connector 處理。圖中請求 R 的 prefix KV 在外部來源命中，看 EngineCore 端如何規劃、worker 端如何把它載進 paged KV cache。',
+    alt: 'EngineCore 內的 SCHEDULER 角色查外部命中、配 block、打包 metadata；每個 GPU worker 內的 WORKER 角色在 forward 前後載入與儲存 KV，再回報完成',
+    ver: [['KV connector API V1', 'v0.8.5'], ['MultiConnector', 'v0.9.0'], ['kv_load_failure_policy', 'v0.13.0', '，v0.17.0 起預設 fail']],
+    build(S) {
+      S.zone('zB', 10, 10, 780, 148, 'EngineCore', 'zB');
+      S.box('sched', 24, 38, 170, 46, 'Scheduler');
+      S.arrow('a_sc', [[194, 61], [214, 61]]);
+      S.box('cs', 216, 38, 180, 46, 'Connector（SCHEDULER）', { v: 't', c: 'cob', size: 12.5 });
+      S.box('agg', 24, 96, 170, 32, 'KVOutputAggregator', { size: 12 });
+      S.arrow('a_agg', [[109, 96], [109, 86]]);
+      S.text('rst', 318, 108, 'R：WAITING', { size: 12, cls: 't-b' });
+      S.text('bt', 318, 130, '本步 batch：A、B', { size: 12, cls: 't-mute' });
+      MS.forEach((n, i) => S.box(m(i), 520, 20 + i * 25, 256, 21, n, { size: 12, rx: 10 }));
+      S.arrow('bstem', [[306, 84], [306, 170]], { head: false });
+      S.arrow('bbus', [[60, 170], [CX(1), 170]], { head: false });
+      S.arrow('bup', [[60, 170], [60, 130]]);
+      [0, 1].forEach(w => {
+        const x = WX[w];
+        S.zone('w' + w, x, 184, 384, 190, `GPU worker ${w}（TP rank ${w}）`, 'zC', { ly: 176, lx: 372, anchor: 'end' });
+        S.arrow('bd' + w, [[CX(w), 170], [CX(w), 204]]);
+        S.box('cw' + w, x + 12, 206, 170, 44, 'Connector\nWORKER 角色', { v: 't', c: 'cob', size: 12.5 });
+        MW.forEach((n, i) => S.box(h(w, i), x + 194, 204 + i * 25, 178, 21, n, { size: 12, rx: 10 }));
+        for (let j = 0; j < 6; j++) S.box(`k${w}_${j}`, x + 12 + j * 28, 268, 24, 22, '', { v: j < 2 ? 's' : 'n', c: 'r2', rx: 4 });
+        S.text('kvl' + w, x + 12, 306, 'paged KV cache', { size: 12, cls: 't-mute' });
+        S.arrow('ld' + w, [[x + 130, 390], [x + 130, 293]], { label: 'load', at: [x + 124, 334], anchor: 'end' });
+        S.arrow('sv' + w, [[x + 160, 293], [x + 160, 390]], { label: 'save', at: [x + 166, 334], anchor: 'start' });
+      });
+      S.zone('ext', 10, 392, 780, 60, '外部 KV 來源：CPU tier、遠端 P、KV store', 'zA');
+      for (let j = 0; j < 4; j++) S.box('x' + j, 520 + j * 36, 412, 30, 26, '', { v: 's', c: 'r1', rx: 4 });
+      S.text('xl', 676, 425, 'R 的 KV', { size: 12, cls: 't-mute' });
+      [0, 1].forEach(w => {
+        S.chip('mt' + w, 306, 120, 'connector meta', { op: 0 });
+        S.chip('rs' + w, CX(w), 206, 'finished_recving', { op: 0, c: 'ok' });
+      });
+    },
+    steps: [
+      { t: '同一個 class，建立兩次', d: '<code>KVConnectorBase_V1</code> 的子類別在 EngineCore 裡以 SCHEDULER 角色建立一次，在每個 GPU worker 裡以 WORKER 角色再建立一次。前者只做規劃，後者才真正搬資料。' },
+      {
+        t: '查外部命中', d: '請求 R 查完本地 prefix cache 後，scheduler 呼叫 <code>get_num_new_matched_tokens</code>：connector 回報外部還有幾個 token 的 KV 可用，以及要不要非同步載入。',
+        do(S) { S.hl(['sched', 'cs']); step(S, m(0)); S.ping(['x0', 'x1', 'x2', 'x3'], 'ok'); }
+      },
+      {
+        t: '配好 block，R 先停在一旁', d: '<code>allocate_slots</code> 配好 block 後呼叫 <code>update_state_after_alloc</code>。需要非同步載入的 R 進入 <code>WAITING_FOR_REMOTE_KVS</code>，不佔本步 batch，A、B 照常執行。',
+        do(S) { step(S, m(1), m(0)); S.paint(cells(2, 6), 't', 'warn'); S.label('rst', 'R：WAITING_FOR_REMOTE_KVS'); S.label('bt', '本步 batch：A、B（R 不佔位）'); }
+      },
+      {
+        t: '規劃隨 SchedulerOutput 下去', d: '<code>build_connector_meta</code> 把要載入、要儲存的 block 清單打包，隨 <code>SchedulerOutput</code> 廣播給每個 worker。',
+        ms: 1700,
+        do(S) {
+          S.hl(['cs']); step(S, m(2), m(1)); S.on(['bstem', 'bbus', 'bd0', 'bd1']);
+          [0, 1].forEach(w => { S.show('mt' + w); S.move('mt' + w, [[306, 170], [CX(w), 170], [CX(w), 206]], 1200); });
+          S.after(1250, () => S.hide(['mt0', 'mt1']));
+        }
+      },
+      {
+        t: 'Worker 在 forward 前開始載入', d: 'WORKER 角色在 <code>pre_forward</code> 綁定 metadata、呼叫 <code>start_load_kv</code>；KV 從外部來源寫進各 rank 的 paged KV cache。MRV2 裡這層包裝是 <code>ActiveKVConnector</code>。',
+        ms: 1800,
+        do(S) {
+          S.on(['bstem', 'bbus', 'bd0', 'bd1'], false); S.hl(['cw0', 'cw1']); step(S, hw(0));
+          S.on(['ld0', 'ld1']); S.flow(['ld0', 'ld1']);
+          for (let j = 2; j < 6; j++) S.after((j - 2) * 300, () => S.paint([`k0_${j}`, `k1_${j}`], 's', 'r1'));
+        }
+      },
+      {
+        t: '每一層同步，必要時也儲存', d: '逐層 forward 時，<code>wait_for_layer_load</code> 確保該層的 KV 已經到位；<code>save_kv_layer</code> 把新算出的 KV 往外送，例如 offload 到 CPU，或 PD 分離時由 P 端送出。',
+        do(S) { S.on(['ld0', 'ld1'], false); step(S, [...hw(1), ...hw(2)], hw(0)); S.on(['sv0', 'sv1']); S.flow(['sv0', 'sv1']); }
+      },
+      {
+        t: '回報完成，跨 rank 匯總', d: '<code>post_forward</code> 呼叫 <code>wait_for_save</code> 與 <code>get_transfer_results</code>，各 rank 回報傳輸完成的請求；<code>KVOutputAggregator</code> 匯總後，scheduler 以 <code>update_connector_output</code> 更新狀態，R 回到 WAITING，下一步就能排程。',
+        ms: 1800,
+        do(S) {
+          S.on(['sv0', 'sv1'], false); step(S, hw(3), [...hw(1), ...hw(2)]); S.hl(['agg']);
+          [0, 1].forEach(w => { S.show('rs' + w); S.move('rs' + w, [[CX(w), 170], [60, 170], [60, 130]], 1200); });
+          S.after(1250, () => { S.hide(['rs0', 'rs1']); step(S, m(3), m(2)); S.label('rst', 'R：KV 已到，回到 WAITING'); S.label('bt', '下一步就能排進 batch'); });
+        }
+      },
+      {
+        t: '結束時決定何時釋放', d: '請求結束時，<code>request_finished</code> 可以要求延後釋放 block（例如等 D 端把 KV 拉走），並回傳 <code>kv_transfer_params</code>。載入失敗依 <code>kv_load_failure_policy</code> 處理，v0.17.0 起預設 <code>fail</code>，可改成 <code>recompute</code>。',
+        do(S) { S.hl(['cs']); S.paint(hw(3), 't', 'cob'); step(S, m(4), m(3)); S.label('rst', 'R：FINISHED，block 延後釋放'); S.label('bt', 'kv_transfer_params 回傳前端'); }
+      }
+    ]
+  });
+}
+
+{
+  const BX = i => 24 + i * 62, BC = i => BX(i) + 28;
+  const GY = 46, CY = 240, OW = [139, 159];
+  const GPU0 = [['h1', 'r1'], ['h2', 'r1'], ['h3', 'r1'], ['h4', 'r1'], ['B', 'r2'], ['B', 'r2'], ['', ''], ['', ''], ['', ''], ['', '']];
+  const A4 = [0, 1, 2, 3];
+  const set = (S, id, lab, c) => { if (c) S.paint(id, 's', c); else S.v(id, 'n'); S.label(id, lab); };
+  VA.add({
+    ch: 'ch-kv', id: 'offload', h: 320,
+    title: 'KV offload：把 CPU 當成第二層 prefix cache',
+    lead: '把 KV 存到 CPU 等於擴大 prefix cache 的容量，多輪對話、長 system prompt、RAG 重複 context 受益最大。圖中一格代表一個 KV block，數量只是示意。',
+    alt: 'GPU 上請求 A 的 4 個 KV block 經 OffloadingWorker 拷到 CPU；A 的 GPU block 被淘汰後，同一段 prefix 再出現時從 CPU 非同步載回',
+    ver: [['OffloadingConnector', 'v0.11.0'], ['--kv-offloading-size／--kv-offloading-backend', 'v0.11.1'], ['lru／arc 淘汰策略', 'v0.11.1'], ['SimpleCPUOffloadConnector', 'v0.20.0'], ['TieringOffloadingSpec', 'v0.22.0', '，experimental']],
+    build(S) {
+      S.zone('zG', 10, 10, 780, 104, 'GPU KV cache', 'zC');
+      GPU0.forEach(([lab, c], i) => S.box('g' + i, BX(i), GY, 56, 44, lab, c ? { v: 's', c } : {}));
+      S.text('owL', 24, 127, 'worker 端', { size: 12, cls: 't-mute t-b' });
+      S.box('ow', 24, 136, 230, 46, 'OffloadingWorker\n獨立 CUDA stream 做 DMA', { size: 12.5 });
+      S.text('omL', 776, 127, 'scheduler 端（EngineCore）', { size: 12, cls: 't-mute t-b', anchor: 'end' });
+      S.box('om', 546, 136, 230, 46, 'OffloadingManager\nlookup、refcount、淘汰', { size: 12.5, v: 't', c: 'r2' });
+      S.text('omMap', 776, 193, '記錄：h1～h4 在 CPU', { size: 12, cls: 't-b', anchor: 'end', op: 0 });
+      S.chip('qa', 400, 159, 'A′ 帶同一段 prefix', { op: 0, c: 'r1' });
+      S.text('hit', 400, 193, 'CPU 命中 4 個 block', { size: 12, cls: 't-b', anchor: 'middle', c: 'ok', op: 0 });
+      S.zone('zH', 10, 204, 780, 104, 'CPU tier（pinned memory）', 'zA');
+      for (let i = 0; i < 9; i++) S.box('c' + i, BX(i), CY, 56, 44, '');
+      S.box('tier', 616, 236, 160, 52, 'secondary tier\nfs／obj／p2p／kvcr', { v: 'g', size: 12, op: 0 });
+      S.arrow('a_tier', [[584, 262], [614, 262]], { op: 0 });
+      A4.forEach(i => { S.chip('k' + i, BC(i), GY + 22, 'h' + (i + 1), { op: 0, c: 'r1' }); S.chip('l' + i, BC(i), CY + 22, 'h' + (i + 1), { op: 0, c: 'r1' }); });
+    },
+    steps: [
+      { t: 'GPU 與 CPU 兩層', d: 'OffloadingConnector 在 GPU 之外多一層 CPU tier（預設 <code>CPUOffloadingSpec</code>，pinned memory）。用 <code>--kv-offloading-size</code> 指定所有 rank 合計的 GiB 數，<code>--kv-offloading-backend native</code> 選用它。' },
+      {
+        t: '算完就排隊儲存', d: 'A 的 KV 算完後，store 在 <code>wait_for_save</code> 排進佇列、下一步才送出；OffloadingWorker 用獨立的 CUDA stream 做 DMA，不擋住 forward。',
+        ms: 1900,
+        do(S) {
+          S.hl(['ow']);
+          A4.forEach(i => { S.show('k' + i); S.move('k' + i, [OW, [BC(i), CY + 22]], 1300, i * 160); });
+          S.after(1300 + 3 * 160 + 60, () => { S.hide(['k0', 'k1', 'k2', 'k3']); A4.forEach(i => { S.paint('c' + i, 't', 'r1'); S.label('c' + i, 'h' + (i + 1)); }); });
+        }
+      },
+      {
+        t: 'Scheduler 端記帳', d: 'OffloadingManager 在 EngineCore 裡記下哪些 block hash 已在 CPU 與各自的 refcount；空間不夠時依 <code>CachePolicy</code>（<code>lru</code> 或 <code>arc</code>）淘汰。',
+        do(S) { S.hl(['om']); S.show('omMap'); }
+      },
+      {
+        t: 'GPU 需要空間，A 的 block 被淘汰', d: 'A 結束後，新請求 C、D 把 GPU 塞滿，A 在 GPU 上的 block 被拿去重用；CPU 那份還在。',
+        do(S) {
+          S.hl([]); S.ping(['g0', 'g1', 'g2', 'g3'], 'hot');
+          A4.forEach(i => set(S, 'g' + i, 'D', 'r4')); [6, 7, 8, 9].forEach(i => set(S, 'g' + i, 'C', 'r3'));
+        }
+      },
+      {
+        t: '同一段 prefix 再出現', d: '新請求 A′ 帶著同一段 prefix 進來：本地 GPU prefix cache 沒命中，<code>get_num_new_matched_tokens</code> 問到 CPU tier 有 4 個 block，當成外部命中。',
+        do(S) { S.hl(['om', 'c0', 'c1', 'c2', 'c3']); S.show(['qa', 'hit']); }
+      },
+      {
+        t: '非同步載回 GPU', d: 'load 預設非同步：A′ 先停在 <code>WAITING_FOR_REMOTE_KVS</code>。D 結束後空出 block，OffloadingWorker 把 4 個 block 拷回 GPU，A′ 直接跳過這段 prefill。',
+        ms: 1900,
+        do(S) {
+          S.hl(['ow']); S.hide('qa'); A4.forEach(i => set(S, 'g' + i, '', ''));
+          A4.forEach(i => { S.show('l' + i); S.move('l' + i, [OW, [BC(i), GY + 22]], 1300, i * 160); });
+          S.after(1300 + 3 * 160 + 60, () => { S.hide(['l0', 'l1', 'l2', 'l3']); A4.forEach(i => set(S, 'g' + i, 'h' + (i + 1), 'r1')); S.label('hit', 'A′ 跳過 4 個 block 的 prefill'); });
+        }
+      },
+      {
+        t: '其他實作與更多層級', d: 'SimpleCPUOffloadConnector（v0.20.0）重用 vLLM 自己的 BlockPool，可選 eager（算完就存）或 <code>lazy_offload</code>（只存 GPU 即將淘汰的 block）。TieringOffloadingSpec（v0.22.0，experimental）在 CPU 後面再接 fs、obj、p2p、kvcr 等 secondary tier，一律經 CPU 中轉。',
+        do(S) { S.hl([]); S.show(['tier', 'a_tier']); S.ping('tier'); }
+      }
+    ]
+  });
+}
+
+{
+  const PX = i => 24 + i * 44, DX = i => 424 + i * 44, BY = 252;
+  const R5 = [0, 1, 2, 3, 4];
+  const pb = R5.map(i => 'pb' + i), db = R5.map(i => 'db' + i);
+  const CLI = [79, 41], PROXY = [400, 41], PTOP = [195, 106], DTOP = [605, 106];
+  VA.add({
+    ch: 'ch-kv', id: 'pd', h: 410,
+    title: 'PD 分離：NIXL 把 KV 從 P 拉到 D',
+    lead: 'Prefill 與 decode 拆到不同 instance，各自調校 TP／EP 與 batch 大小，KV 由 NixlConnector 以 RDMA 從 P 搬到 D。文件仍標示 experimental，並明說它不會提升 throughput。',
+    alt: 'Proxy 先把請求送到 P 做 prefill，再把 P 回傳的 kv_transfer_params 轉給 D；D 以 NIXL READ 從 P 的 GPU 拉 KV，讀完通知 P 釋放，接著開始 decode',
+    ver: [['NixlConnector', 'v0.9.0'], ['P、D 使用不同 TP', 'v0.9.1'], ['lease 取代固定 timeout', 'v0.22.0'], ['push 模式', 'v0.24.0']],
+    build(S) {
+      S.box('cli', 24, 18, 110, 46, 'Client', { v: 'g' });
+      S.arrow('a_cp', [[134, 41], [298, 41]], { label: 'HTTP', at: [216, 30] });
+      S.box('proxy', 300, 14, 200, 54, 'Proxy／router\nvLLM 未內建', { size: 12.5 });
+      S.zone('zP', 10, 96, 380, 300, 'Prefill instance（P）', 'zB', { lx: 368, ly: 284, anchor: 'end' });
+      S.zone('zD', 410, 96, 380, 300, 'Decode instance（D）', 'zC', { lx: 368, ly: 284, anchor: 'end' });
+      S.arrow('pxP', [[350, 68], [350, 80], [195, 80], [195, 95]]);
+      S.arrow('pxD', [[450, 68], [450, 80], [605, 80], [605, 95]]);
+      S.box('pS', 24, 126, 160, 44, 'Scheduler');
+      S.box('pC', 200, 126, 176, 44, 'NixlConnector', { v: 't', c: 'cob' });
+      S.box('dS', 424, 126, 160, 44, 'Scheduler');
+      S.box('dC', 600, 126, 176, 44, 'NixlConnector', { v: 't', c: 'cob' });
+      S.text('pst', 24, 192, 'R：尚未到達', { size: 12, cls: 't-b' });
+      S.text('dst', 424, 192, 'R：尚未到達', { size: 12, cls: 't-b' });
+      S.arrow('hb', [[688, 172], [688, 214], [288, 214], [288, 174]], { cls: 'dash', label: 'lease 心跳（每 lease／6）', at: [488, 214], op: 0 });
+      S.text('pkl', 24, 238, 'GPU KV cache', { size: 12, cls: 't-mute' });
+      S.text('dkl', 424, 238, 'GPU KV cache', { size: 12, cls: 't-mute' });
+      for (let i = 0; i < 8; i++) {
+        S.box('pb' + i, PX(i), BY, 38, 34, '', i === 5 || i === 6 ? { v: 's', c: 'r2', rx: 4 } : { rx: 4 });
+        S.box('db' + i, DX(i), BY, 38, 34, '', i === 5 || i === 6 ? { v: 's', c: 'r3', rx: 4 } : { rx: 4 });
+      }
+      S.arrow('nixl', [[372, 269], [422, 269]], { label: 'NIXL READ（RDMA）', at: [400, 312] });
+      S.text('legend', 24, 350, '格子是 KV block；橘色、青色是其他請求', { size: 12, cls: 't-mute' });
+      S.chip('q', ...CLI, 'do_remote_decode', { op: 0 });
+      R5.forEach(i => S.chip('x' + i, PX(i) + 19, BY + 17, '', { op: 0, c: 'r1', w: 22, h: 22 }));
+      S.chip('tk', DTOP[0], DTOP[1], 'token', { op: 0, c: 'ok' });
+    },
+    steps: [
+      { t: 'P、D 兩個 instance 與一個 proxy', d: '兩邊都是完整的 vLLM instance，都設定 NixlConnector。vLLM 沒有內建 PD router（Python 與 Rust frontend 都沒有），要用 <code>examples/disaggregated/</code> 的 proxy 或外部 router 串起兩邊。' },
+      {
+        t: '先送 P：只做 prefill', d: 'Proxy 把請求送到 P，帶上 <code>kv_transfer_params={"do_remote_decode": true}</code> 與 <code>max_tokens=1</code>。',
+        ms: 1800,
+        do(S) { S.hl(['pS']); S.show('q'); S.on(['a_cp', 'pxP']); S.move('q', [PROXY, [350, 80], [195, 80], PTOP], 1500); }
+      },
+      {
+        t: 'P 算完 prompt，block 先不放', d: 'P 照常 prefill，把 KV 寫進自己的 block；<code>request_finished</code> 延後釋放這些 block，回傳 block id、host／port、<code>tp_size</code> 與 lease 期限。',
+        ms: 1900,
+        do(S) {
+          S.on(['a_cp'], false); R5.forEach(i => S.after(i * 180, () => S.paint(pb[i], 's', 'r1')));
+          S.label('pst', 'R：prefill 完成，block 保留'); S.hl(['pC']);
+          S.after(950, () => { S.label('q', 'block ids＋lease'); S.move('q', [[195, 80], [350, 80], [400, 82]], 1100); });
+        }
+      },
+      {
+        t: '轉給 D', d: 'Proxy 把 P 回傳的 <code>kv_transfer_params</code>（含 <code>do_remote_prefill</code>）連同原請求送到 D。',
+        ms: 1600,
+        do(S) { S.on('pxP', false); S.on('pxD'); S.hl(['dS']); S.label('q', 'do_remote_prefill'); S.move('q', [[450, 80], [605, 80], DTOP], 1300); }
+      },
+      {
+        t: 'D 把整段 prompt 當外部命中', d: 'D 的 <code>get_num_new_matched_tokens</code> 回傳「prompt 長度 − 本地命中」並標記為非同步；配好 block 後，請求進入 <code>WAITING_FOR_REMOTE_KVS</code>，不佔 batch。',
+        do(S) { S.on('pxD', false); S.hide('q'); S.paint(db, 't', 'warn'); S.label('dst', 'R：WAITING_FOR_REMOTE_KVS'); }
+      },
+      {
+        t: 'NIXL READ 直接拉 KV', d: 'D 的 <code>start_load_kv</code> 發出 NIXL READ（預設 UCX backend），以 RDMA 從 P 的 GPU 記憶體讀進自己預留的 block。D 第一次遇到某個 P 時，會先在背景握手並驗證 compatibility hash。',
+        ms: 2000,
+        do(S) {
+          S.hl(['pC', 'dC']); S.on('nixl'); S.flow('nixl');
+          R5.forEach(i => { S.show('x' + i); S.move('x' + i, [[PX(i) + 19, BY - 12], [DX(i) + 19, BY - 12], [DX(i) + 19, BY + 17]], 1200, i * 150); });
+          S.after(1200 + 4 * 150 + 60, () => { S.hide(R5.map(i => 'x' + i)); S.paint(db, 's', 'r1'); });
+        }
+      },
+      {
+        t: '讀完通知 P 釋放', d: '讀完後 D 送出 notification，P 收到 <code>finished_sending</code> 才釋放 block。lease（v0.22.0）預設 30 秒，D 每 lease／6 送一次心跳續約，逾期 P 會自行回收。',
+        do(S) { S.on('nixl', false); S.hl(['pC', 'dC']); S.show('hb'); S.on('hb'); S.v(pb, 'n'); S.label('pst', 'R：finished_sending，block 已釋放'); }
+      },
+      {
+        t: 'D 重算最後一個 token，開始 decode', d: 'D 收到 <code>finished_recving</code> 後把這些 block 納入 prefix cache，<code>num_computed_tokens</code> 設為 prompt 長度 − 1，重算最後一個 token 以便取樣，接著進入 decode。',
+        ms: 1900,
+        do(S) {
+          S.on('hb', false); S.hl(['dS', 'db4']); S.label('dst', 'R：RUNNING（decode）');
+          S.show('tk'); S.on(['pxD', 'a_cp']); S.move('tk', [[605, 80], [450, 80], PROXY, [134, 41], CLI], 1500);
+          S.after(1550, () => S.hide('tk'));
+        }
+      },
+      {
+        t: 'Push 模式與異質部署', d: 'Push 模式（v0.24.0，<code>NixlPushConnector</code> 或 <code>transfer_mode:"push"</code>）由 proxy 同時送 P 與 D，D 先登記預留的 block，P 算完主動 WRITE 過去。P、D 的 TP 可以不同（v0.9.1），D 依 TP 比例讀取對應的 KV head 切片。',
+        do(S) { S.on(['pxD', 'a_cp'], false); S.hl(['pC']); S.label('nixl_l', 'push 模式：P 主動 WRITE'); S.on('nixl'); }
+      }
+    ]
+  });
+}
+
+{
+  // a tiny vocabulary slice and three rounds of (illustrative) logits
+  const TK = ['{', '}', '"name"', ':', '"', 'Ada', 'hi', '42', ',', 'EOS'];
+  const L1 = [0.35, 0.9, 0.3, 0.25, 0.55, 0.7, 0.5, 0.2, 0.4, 0.6];
+  const L2 = [0.2, 0.75, 0.15, 0.3, 0.85, 0.35, 0.25, 0.1, 0.5, 0.45];
+  const L3 = [0.3, 0.8, 0.2, 0.25, 0.4, 0.3, 0.2, 0.15, 0.6, 0.5];
+  const M_STR = [4, 5, 6, 7], M_CLOSE = [1];
+  const BX = i => 24 + i * 75, BB = 362, BH = 88;
+  const MONO = '"JetBrains Mono", ui-monospace, Consolas, monospace';
+  const OUTX = 64, CW = 8.4;
+  function vbar(S, i, f) {
+    const g = S.group('lb' + i, BX(i) + 13, BB - BH);
+    const r = VA.mk('rect', { width: 40, height: BH, rx: 3 }, g);
+    Object.assign(r.style, { transformBox: 'fill-box', transformOrigin: '50% 100%', transform: `scaleY(${f})`, transition: 'transform .8s cubic-bezier(.45,0,.2,1), fill .4s', fill: 'var(--grey)' });
+    g.fl = r;
+  }
+  function bars(S, L, mask, win) {
+    L.forEach((f, i) => {
+      const ok = !mask || mask.includes(i), r = S.el['lb' + i].fl;
+      r.style.transform = `scaleY(${ok ? f : 0})`;
+      r.style.fill = i === win ? 'var(--cob)' : 'var(--grey)';
+      S.show('inf' + i, !ok);
+    });
+  }
+  const mask = (S, m) => TK.forEach((_, i) => S.paint('tk' + i, 't', m.includes(i) ? 'ok' : 'hot'));
+  function emit(S, id, i, text) {
+    S.show(id);
+    S.move(id, [[BX(i) + 33, 330], [OUTX + text.length * CW, 252]], 1000);
+    S.after(1050, () => { S.hide(id); S.label('out', text); });
+  }
+  VA.add({
+    ch: 'ch-so', id: 'structured', h: 430,
+    title: 'Grammar bitmask：每一步只放行合法的 token',
+    lead: '以 JSON schema <code>{"name": string}</code> 為例，看 grammar 在哪個行程編譯、bitmask 何時計算、在哪裡套用，以及取樣結果怎麼推進狀態機。圖下方是一小段 vocabulary，logits 為示意。',
+    alt: 'API server 改寫請求、EngineCore 編譯 grammar 並與 forward 平行計算 bitmask、GPU worker 把不合法 token 的 logits 設成負無限大後取樣',
+    ver: [['xgrammar（V1）', 'v0.8.0'], ['guidance', 'v0.8.2'], ['outlines（V1）', 'v0.10.0'], ['spec decode + grammar', 'v0.9.0'], ['reasoning 結束才約束', 'v0.9.0']],
+    build(S) {
+      S.zone('zA', 10, 10, 240, 190, 'API server', 'zA');
+      S.zone('zB', 260, 10, 270, 190, 'EngineCore', 'zB');
+      S.zone('zC', 540, 10, 250, 190, 'GPU worker', 'zC');
+      S.box('api_rf', 30, 40, 200, 50, 'response_format\nJSON schema', { size: 13 });
+      S.arrow('a_api', [[130, 90], [130, 118]]);
+      S.box('api_sp', 30, 120, 200, 50, 'StructuredOutputsParams', { size: 12.5 });
+      S.arrow('a_toec', [[230, 145], [255, 145], [255, 65], [278, 65]]);
+      S.box('ec_comp', 280, 40, 230, 50, 'grammar_init\n編譯（thread pool）', { size: 12.5 });
+      S.arrow('a_cm', [[395, 90], [395, 118]]);
+      S.box('ec_mask', 280, 120, 230, 50, 'get_grammar_bitmask\nCPU 與 forward 平行', { size: 12.5 });
+      S.box('gw_fwd', 560, 40, 210, 50, 'forward', { size: 13 });
+      S.arrow('a_fa', [[665, 90], [665, 118]]);
+      S.box('gw_apply', 560, 120, 210, 50, '套 bitmask（Triton）\nlogits → −inf', { size: 12.5 });
+      S.arrow('a_ma', [[510, 145], [558, 145]]);
+      S.arrow('a_back', [[665, 170], [665, 188], [395, 188], [395, 172]], { label: 'accept_tokens', at: [530, 188] });
+      S.text('outl', 24, 232, '輸出', { size: 13, cls: 't-b' });
+      S.text('out', OUTX, 232, '（尚未開始）', { size: 14 });
+      S.el.out.txt.style.fontFamily = MONO;
+      S.text('fsm', 776, 232, 'FSM：—', { anchor: 'end', size: 13, cls: 't-b' });
+      S.text('st', 24, 256, '', { size: 12, cls: 't-mute' });
+      TK.forEach((t, i) => {
+        vbar(S, i, L1[i]);
+        S.text('inf' + i, BX(i) + 33, 350, '−inf', { anchor: 'middle', size: 12, c: 'hot', op: 0 });
+        S.box('tk' + i, BX(i), 368, 66, 30, t, { size: 13 });
+        S.el['tk' + i].txt.style.fontFamily = MONO;
+      });
+      S.text('vl', 24, 414, 'vocabulary 的一小段與模型給的 logits（示意）', { size: 12, cls: 't-mute' });
+      S.chip('sch', 130, 90, 'schema', { op: 0 });
+      S.chip('bmk', 548, 145, 'bitmask', { op: 0 });
+      S.chip('acc', 665, 170, 'Ada', { op: 0 });
+      [['p1', 5], ['p2', 4], ['p3', 1]].forEach(([id, i]) => { S.chip(id, BX(i) + 33, 383, TK[i], { op: 0 }); S.el[id].txt.style.fontFamily = MONO; });
+    },
+    steps: [
+      { t: '一個要求 JSON 的請求', d: '請求帶 <code>response_format</code>（JSON schema）。結構化輸出的工作分在三個行程：API server 改寫參數、EngineCore 編譯 grammar 與算 bitmask、worker 套用 bitmask。' },
+      {
+        t: 'API server 改寫成約束參數', d: 'Renderer tokenize 後，<code>Parser.adjust_request</code> 把 <code>tool_choice</code>、<code>response_format</code> 改寫成 <code>StructuredOutputsParams</code>；<code>SamplingParams</code> 驗證並決定 backend（預設 <code>auto</code>：先試 xgrammar，不支援再改 guidance）。',
+        do(S) { S.show('sch'); S.hl(['api_rf', 'api_sp']); S.on('a_api'); S.move('sch', [[130, 170]], 900); }
+      },
+      {
+        t: 'EngineCore 編譯 grammar，請求先等', d: '<code>StructuredOutputManager.grammar_init</code> 把編譯丟進 thread pool。編好之前，請求停在 <code>WAITING_FOR_STRUCTURED_OUTPUT_GRAMMAR</code>，不佔 batch。',
+        ms: 2000,
+        do(S) {
+          S.on('a_api', false); S.on('a_toec'); S.hl(['ec_comp']);
+          S.move('sch', [[240, 145], [255, 145], [255, 100], [395, 100]], 1100);
+          S.label('st', '請求狀態：WAITING_FOR_STRUCTURED_OUTPUT_GRAMMAR');
+          S.after(1600, () => { S.hide('sch'); S.label('st', '請求狀態：grammar 編好，進入排程'); });
+        }
+      },
+      {
+        t: 'Forward 與 bitmask 同時進行', d: '快轉到已輸出 <code>{"name": "</code> 的時候。每一步 forward 送出後，CPU 同時以 <code>Scheduler.get_grammar_bitmask</code> 算出哪些 token 合法（綠），再隨 <code>sample_tokens</code> 送到 worker。',
+        ms: 1800,
+        do(S) {
+          S.on('a_toec', false); S.label('st', ''); S.label('out', '{"name": "'); S.label('fsm', 'FSM：字串值內');
+          S.hl(['gw_fwd', 'ec_mask']); S.ping(['gw_fwd', 'ec_mask']); mask(S, M_STR);
+          S.after(900, () => { S.show('bmk'); S.on('a_ma'); S.move('bmk', [[548, 145]], 300); });
+        }
+      },
+      {
+        t: 'Worker 把不合法的 logits 設成 −inf', d: 'MRV2 的 <code>StructuredOutputsWorker</code> 以 UVA 上傳 bitmask、Triton kernel 套用。模型原本最想輸出 <code>}</code>，但字串還沒結束，被遮掉後由 <code>Ada</code> 勝出。',
+        do(S) { S.hide('bmk'); S.on('a_ma', false); S.hl(['gw_apply']); bars(S, L1, M_STR, 5); }
+      },
+      {
+        t: '取樣後推進 grammar 狀態', d: '取樣結果回到 EngineCore 的 <code>update_from_output</code>，<code>accept_tokens</code> 把狀態機推進一格；下一步的 bitmask 依新狀態計算。',
+        ms: 2000,
+        do(S) {
+          S.hl([]); emit(S, 'p1', 5, '{"name": "Ada');
+          S.show('acc'); S.on('a_back'); S.move('acc', [[665, 188], [395, 188], [395, 172]], 1200);
+          S.after(1300, () => { S.hide('acc'); S.hl(['ec_mask']); S.label('fsm', 'FSM：字串值內，可續寫或收尾'); });
+        }
+      },
+      {
+        t: '字串收尾', d: '下一步仍在字串內，合法集合不變；這次 <code>"</code> 分數最高，字串結束，狀態機進入「物件內」。',
+        do(S) { S.on('a_back', false); S.hl(['gw_apply']); bars(S, L2, M_STR, 4); emit(S, 'p2', 4, '{"name": "Ada"'); S.after(1100, () => S.label('fsm', 'FSM：物件內，只剩 }')); }
+      },
+      {
+        t: '只剩 } 合法', d: 'schema 只有一個欄位，新的 bitmask 只放行 <code>}</code>，其餘全部變成 −inf。輸出完成後，狀態機只允許 EOS。',
+        do(S) { mask(S, M_CLOSE); bars(S, L3, M_CLOSE, 1); emit(S, 'p3', 1, '{"name": "Ada"}'); S.after(1100, () => S.label('fsm', 'FSM：完成，只允許 EOS')); }
+      },
+      {
+        t: '與 reasoning、spec decode 的互動', d: '開 reasoning parser 時，engine 偵測到思考結束才開始套 mask（<code>enable_in_reasoning=True</code> 可連思考段一起約束）。有 draft token 時，每個請求配 1 + K 列 mask 逐一驗證，grammar 不接受的 draft 直接截掉。',
+        do(S) { S.hl(['ec_mask']); S.label('ec_mask', 'get_grammar_bitmask\n每個請求 1 + K 列 mask'); S.label('st', 'reasoning：思考結束後才套 mask；spec decode：每個 draft 位置各一列 mask'); }
+      }
+    ]
+  });
+}
+
+{
+  // [token text, destination]: r = reasoning text, c = content, t = tool-call text, R/T = markers consumed by the reasoning/tool parser
+  const TOK = [['<think>', 'R'], ['查天氣', 'r'], ['</think>', 'R'], ['好，', 'c'], ['<tool_call>', 'T'], ['{"name":"weather"', 't'], [',"args":{…}}', 't'], ['</tool_call>', 'T']];
+  const COL = { r: 'r2', c: 'r1', t: 'r3', R: 'grey', T: 'grey' };
+  const PX = { R: 295, r: 295, T: 505, t: 505, c: 400 };
+  const LX = { r: 135, c: 400, t: 665 };
+  const MONO = '"JetBrains Mono", ui-monospace, Consolas, monospace';
+  const xs = []; let x = 24;
+  const ascii = t => !/[^\x00-\x7f…]/.test(t);
+  for (const [t] of TOK) { const w = VA.measure(t, 12.5) + (ascii(t) ? 16 : 22); xs.push([x, w]); x += w + 8; }
+  const cx = i => xs[i][0] + xs[i][1] / 2;
+  function feed(S, i, delay, then) {
+    const [, d] = TOK[i];
+    S.after(delay, () => {
+      S.paint('t' + i, d === d.toUpperCase() ? 'g' : 't', COL[d]); S.show('c' + i);
+      const pts = d === d.toUpperCase() ? [[cx(i), 125], [PX[d], 176]] : [[cx(i), 125], [PX[d], 176], [LX[d], 300]];
+      S.move('c' + i, pts, 1100);
+      S.after(1150, () => { S.hide('c' + i); if (then) then(); });
+    });
+  }
+  VA.add({
+    ch: 'ch-so', id: 'parser', h: 410,
+    title: '串流輸出怎麼拆成思考、回覆與 tool call',
+    lead: '模型吐出的是一條 token 流；<code>DelegatingParser</code> 逐段判斷每個 token 屬於哪一欄，再以 SSE delta 送出。標記格式依模型而定，這裡以 Qwen3 式的 <code>&lt;think&gt;</code> 與 hermes 式的 <code>&lt;tool_call&gt;</code> 示意。',
+    alt: '一列 token 依序流進 reasoning parser 或 tool parser，分別落到 reasoning、content、tool_calls 三個輸出欄位',
+    ver: [['reasoning parser', 'v0.7.1'], ['tool_choice=required', 'v0.8.3'], ['Renderer 層', 'v0.15.0'], ['統一 Parser', 'v0.16.0'], ['strict tool calling', 'v0.21.0']],
+    build(S) {
+      S.text('rowt', 24, 22, '模型輸出的 token（示意）', { size: 12, cls: 't-b t-mute' });
+      S.box('strict', xs[4][0] - 5, 35, xs[7][0] + xs[7][1] - xs[4][0] + 10, 40, '', { v: 'g', op: 0 });
+      S.text('strictl', (xs[4][0] + xs[7][0] + xs[7][1]) / 2, 22, 'strict：structural tag 約束整段 call', { anchor: 'middle', size: 12, c: 'cob', op: 0 });
+      TOK.forEach(([t], i) => {
+        S.box('t' + i, xs[i][0], 40, xs[i][1], 30, t, { size: 12.5 });
+        if (ascii(t)) S.el['t' + i].txt.style.fontFamily = MONO;
+      });
+      S.zone('pz', 180, 108, 440, 124, 'DelegatingParser：parse_delta', 'zN', { size: 12.5 });
+      S.box('rp', 200, 140, 190, 70, 'reasoning parser\n--reasoning-parser', { size: 12.5 });
+      S.box('tp', 410, 140, 190, 70, 'tool parser\n--tool-call-parser', { size: 12.5 });
+      S.box('api1', 636, 120, 150, 30, 'Chat Completions', { size: 12, op: 0 });
+      S.box('api2', 636, 158, 150, 30, 'Responses', { size: 12, op: 0 });
+      S.box('api3', 636, 196, 150, 30, 'Anthropic Messages', { size: 12, op: 0 });
+      S.text('apil', 711, 104, '共用同一套 Parser', { anchor: 'middle', size: 12, cls: 't-mute', op: 0 });
+      S.arrow('a_r', [[295, 210], [135, 258]]);
+      S.arrow('a_c', [[400, 232], [400, 258]]);
+      S.arrow('a_t', [[505, 210], [665, 258]]);
+      S.zone('ln0', 10, 260, 250, 140, 'delta.reasoning', 'zB', { size: 12.5 });
+      S.zone('ln1', 275, 260, 250, 140, 'delta.content', 'zA', { size: 12.5 });
+      S.zone('ln2', 540, 260, 250, 140, 'delta.tool_calls', 'zC', { size: 12.5 });
+      S.text('lr', 26, 304, '', { size: 14 });
+      S.text('lc', 291, 304, '', { size: 14 });
+      ['lt0', 'lt1', 'lt2'].forEach((id, k) => { S.text(id, 556, 304 + k * 28, '', { size: 13 }); S.el[id].txt.style.fontFamily = MONO; });
+      TOK.forEach(([t, d], i) => { S.chip('c' + i, cx(i), 55, t, { op: 0, c: COL[d] }); if (ascii(t)) S.el['c' + i].txt.style.fontFamily = MONO; });
+    },
+    steps: [
+      { t: '同一條 token 流裡混了三種內容', d: '思考、給使用者的回覆與 tool call 都在同一串 token 裡。parser 依 <code>--reasoning-parser</code> 與 <code>--tool-call-parser</code> 指定的格式切開，標記本身不會輸出。' },
+      {
+        t: '先處理 reasoning 段', d: '<code>parse_delta</code> 先看 reasoning：<code>&lt;think&gt;</code> 之後的文字放進 <code>reasoning</code> 欄位（v0.11.1 起由 <code>reasoning_content</code> 改名）。',
+        ms: 2200,
+        do(S) { S.hl(['rp']); S.on('a_r'); feed(S, 0, 0); feed(S, 1, 600, () => S.label('lr', '查天氣')); }
+      },
+      {
+        t: '偵測到思考結束', d: '看到 <code>&lt;/think&gt;</code> 就切換到下一段；之後的一般文字進 <code>content</code>，直接串流給使用者。',
+        ms: 2200,
+        do(S) { S.on('a_r', false); S.on('a_c'); feed(S, 2, 0, () => { S.label('rp', 'reasoning parser\n思考已結束'); S.dim('rp'); }); feed(S, 3, 600, () => S.label('lc', '好，')); }
+      },
+      {
+        t: '切到 tool-call 段', d: '<code>&lt;tool_call&gt;</code> 開啟一個 call，tool parser 逐段解析其中的 JSON，以 <code>delta.tool_calls</code> 先送出 function name。',
+        ms: 2200,
+        do(S) { S.on('a_c', false); S.on('a_t'); S.hl(['tp']); feed(S, 4, 0, () => S.label('lt0', 'tool_calls[0]')); feed(S, 5, 600, () => S.label('lt1', 'name: "weather"')); }
+      },
+      {
+        t: '參數增量串流，call 結束', d: 'arguments 以增量字串送出，<code>&lt;/tool_call&gt;</code> 收尾。<code>parallel_tool_calls=false</code> 時只允許一個 call。',
+        ms: 2200,
+        do(S) { feed(S, 6, 0, () => S.label('lt2', 'arguments: "{…}"')); feed(S, 7, 600, () => S.label('lt0', 'tool_calls[0] 完成')); }
+      },
+      {
+        t: 'required 與 strict：事前約束', d: '<code>tool_choice=auto</code> 只做事後解析；<code>required</code> 與指定 function 會改寫成 JSON schema 約束。Strict tool calling 在 parser 提供 structural tag 時，用 xgrammar 約束整段 call envelope 與參數 schema。',
+        do(S) { S.on('a_t', false); S.hl([]); S.show(['strict', 'strictl']); S.ping('strict'); }
+      },
+      {
+        t: '各家 API 共用同一套 Parser', d: '<code>ParserManager</code> 把 reasoning 與 tool parser 組成 <code>DelegatingParser</code>，Chat、Responses、Anthropic API 共用 <code>parse</code>、<code>parse_delta</code>、<code>adjust_request</code>；<code>parser/engine/</code> 的宣告式串流解析引擎已接上 20 多個 parser（見 <code>registered_adapters.py</code>）。',
+        do(S) { S.show(['api1', 'api2', 'api3', 'apil']); S.hl(['api1', 'api2', 'api3']); }
+      }
+    ]
+  });
+}
+
+{
+  // index_topk_freq = 4 with the default index_skip_topk_offset = 2 (compute_skip_topk_layers)
+  const N = 10, FULL = [0, 1, 5, 9], SHARED = [2, 3, 4, 6, 7, 8];
+  const TOPA = [2, 5, 9, 13], TOPB = [2, 5, 10, 13];
+  const RY = i => 34 + i * 35, CY = i => RY(i) + 13.5;
+  const KX = j => 452 + j * 20;
+  VA.add({
+    ch: 'ch-attn', id: 'indexcache', h: 396,
+    title: 'IndexCache：讓相鄰層共用 top-k',
+    lead: 'DSA 每一層都要先跑 indexer 挑 top-k，但相鄰層挑出來的結果高度相似。IndexCache 只讓部分層計算 top-k，其餘層直接重用。圖中 10 層與 16 個 token 為示意。',
+    alt: '10 層中只有 4 層保留 indexer 並把 top-k 寫進共用 buffer，其餘 6 層略過 indexer、直接讀 buffer，indexer 計算與 indexer K cache 都降到 4／10',
+    ver: [['DSA sparse MLA（DeepSeek-V3.2）', 'v0.11.0'], ['IndexCache', 'v0.21.0'], ['MTP draft 重用 top-k', 'v0.23.0'], ['HY-V4 自動套用', 'v0.29.0']],
+    build(S) {
+      S.zone('zl', 10, 6, 422, 384, '', 'zC');
+      S.zone('zr', 442, 6, 348, 384, '', 'zN');
+      [['h0', 40, '層'], ['h1', 105, 'indexer K cache'], ['h2', 215, 'indexer'], ['h3', 340, 'sparse MLA']].forEach(([id, x, s]) => S.text(id, x, 20, s, { anchor: 'middle', size: 12, cls: 't-b t-mute' }));
+      S.arrow('bus', [[420, 47], [420, 363]], { head: false, op: 0 });
+      S.arrow('busb', [[420, 178], [450, 178]], { head: false, op: 0 });
+      for (let i = 0; i < N; i++) {
+        S.text('ln' + i, 40, CY(i), 'L' + i, { anchor: 'middle', size: 13, cls: 't-k' });
+        S.box('kc' + i, 62, RY(i), 86, 27, 'K cache', { size: 12 });
+        S.box('ix' + i, 160, RY(i), 110, 27, 'indexer', { size: 12.5 });
+        S.box('mla' + i, 280, RY(i), 120, 27, 'sparse MLA', { size: 12.5 });
+        if (SHARED.includes(i)) S.arrow('sh' + i, [[420, CY(i)], [403, CY(i)]], { op: 0 });
+      }
+      S.text('kvt', 452, 20, 'context KV（示意 16 個 token）', { size: 12, cls: 't-b t-mute' });
+      for (let j = 0; j < 16; j++) {
+        S.box('ka' + j, KX(j), 34, 17, 22, '', { rx: 3 });
+        S.box('kb' + j, KX(j), 84, 17, 22, '', { rx: 3, op: 0 });
+      }
+      S.text('kaL', 452, 70, 'L0 挑出的 top-k', { size: 12, cls: 't-mute' });
+      S.text('kbL', 452, 120, 'L1 挑出的 top-k：4 個中 3 個相同', { size: 12, cls: 't-mute', op: 0 });
+      S.box('buf', 452, 150, 324, 56, 'topk_indices_buffer\n最近寫入：—', { size: 12.5 });
+      S.text('m1t', 452, 234, 'indexer 計算', { size: 12.5 });
+      S.text('m1v', 776, 234, '10／10 層', { anchor: 'end', size: 13, cls: 't-k' });
+      S.bar('m1', 452, 246, 324, 14, { f: 1, c: 'cob' });
+      S.text('m2t', 452, 280, 'indexer K cache', { size: 12.5 });
+      S.text('m2v', 776, 280, '10／10 層', { anchor: 'end', size: 13, cls: 't-k' });
+      S.bar('m2', 452, 292, 324, 14, { f: 1, c: 'r2' });
+      S.box('risk', 452, 326, 324, 52, 'CUDA 載入路徑可能 KeyError\n讀程式碼的推論，尚未實測', { v: 't', c: 'hot', size: 12.5, op: 0 });
+      S.chip('tk', 215, CY(0), 'top-k', { op: 0 });
+      S.chip('tk2', 215, CY(1), 'top-k', { op: 0 });
+    },
+    steps: [
+      { t: 'DSA：每層先挑 top-k', d: 'DeepSeek Sparse Attention 的每一層先由 lightning indexer（<code>SparseAttnIndexer</code>）算出每個 query 的 top-k token，sparse MLA 只 attend 這些 token。' },
+      {
+        t: 'Indexer 選出 top-k', d: 'Indexer 要做投影、FP8 logits、top-k，還要寫自己的 indexer K cache（DSv3.2 每層每 token 132 B），而且每一層都做一次。',
+        do(S) { S.hl(['ix0']); S.paint(TOPA.map(j => 'ka' + j), 's', 'cob'); S.show('tk'); S.move('tk', [[340, CY(0)]], 900); S.after(950, () => { S.hide('tk'); S.hl(['mla0']); }); }
+      },
+      {
+        t: '相鄰層的 top-k 很像', d: '論文（arXiv 2603.12201）觀察到相鄰層挑出的 top-k 高度相似，每層都重算等於重複做同一件事。',
+        do(S) { S.hl(['ix1']); S.show(['kbL', ...Array.from({ length: 16 }, (_, j) => 'kb' + j)]); TOPB.forEach(j => S.paint('kb' + j, 's', TOPA.includes(j) ? 'cob' : 'warn')); }
+      },
+      {
+        t: '開啟 IndexCache：分成 Full 與 Shared 層', d: '以 <code>--hf-overrides \'{"index_topk_freq":4}\'</code> 開啟後，<code>compute_skip_topk_layers()</code> 依 <code>index_skip_topk_offset</code>（預設 2）把 L0、L1、L5、L9 定為 Full，其餘為 Shared；checkpoint 也可用 <code>indexer_types</code> 或 <code>index_topk_pattern</code> 直接指定。',
+        ms: 1800,
+        do(S) {
+          S.hl([]);
+          FULL.forEach(i => { S.paint('ix' + i, 't', 'cob'); S.label('ix' + i, 'Full：indexer'); });
+          SHARED.forEach((i, k) => S.after(k * 120, () => { S.v(['ix' + i, 'kc' + i], 'g'); S.label('ix' + i, 'Shared：略過'); S.label('kc' + i, '不註冊'); }));
+        }
+      },
+      {
+        t: 'Shared 層直接讀 buffer', d: 'Full 層把 top-k 寫進共用的 <code>topk_indices_buffer</code>；Shared 層不建立 indexer，sparse MLA 直接讀最近一個 Full 層留下的結果。',
+        ms: 2000,
+        do(S) {
+          S.show(['bus', 'busb', ...SHARED.map(i => 'sh' + i)]);
+          S.show('tk2'); S.move('tk2', [[410, CY(1)], [420, CY(1)], [420, 178], [470, 178]], 1200);
+          S.after(1250, () => {
+            S.hide('tk2'); S.label('buf', 'topk_indices_buffer\n最近寫入：L1');
+            S.on(['busb', 'bus', 'sh2', 'sh3', 'sh4']); S.flow(['bus']); S.hl(['buf', 'mla2', 'mla3', 'mla4']);
+          });
+        }
+      },
+      {
+        t: '省下的計算與記憶體', d: 'Indexer 成本約降為 1／freq，Shared 層也不註冊 indexer K cache。這是近似選擇：程式註解提醒要驗證長上下文精度，文件沒有實測數字。',
+        do(S) { S.on(['busb', 'bus', 'sh2', 'sh3', 'sh4'], false); S.hl([]); S.fill(['m1', 'm2'], 0.4); S.label(['m1v', 'm2v'], '4／10 層'); }
+      },
+      {
+        t: '導入前先實測', d: '讀程式碼的推論，尚未實測：略過 Shared 層 indexer 權重的處理只在 <code>deepseek_v2.py</code>（XPU／CPU 路徑）；CUDA 用的 <code>vllm/models/deepseek_v32/nvidia/model.py</code> 沒有這段，DSv3.2 官方 checkpoint 每層都有 indexer 權重，開 freq > 1 可能在載入時出現 KeyError。',
+        do(S) { S.show('risk'); S.ping('risk', 'hot'); SHARED.forEach(i => { S.paint('ix' + i, 't', 'hot'); S.label('ix' + i, '權重仍在 ckpt'); }); }
+      }
+    ]
+  });
+}
+
+{
+  const RES = ['p20', 'p21', 'p22', 'p23'];
+  const HOT = ['p3', 'p7', 'p11', 'p15', 'p18', 'p9', 'p5', 'p13'];
+  const TOPK = [2, 7, 11, 16, 21, 22];
+  const HX = j => 210 + (j % 12) * 46, HY = j => 262 + Math.floor(j / 12) * 46;
+  const hc = j => [HX(j) + 20, HY(j) + 18];
+  const hotc = j => [380 + j * 36 + 16, 64];
+  VA.add({
+    ch: 'ch-attn', id: 'hisparse', h: 420,
+    title: 'HiSparse：主 KV 放 host，GPU 只留熱的',
+    lead: 'Sparse attention 每步只讀 top-k 列，主 KV 卻全放在 GPU。HiSparse 把主 sparse KV 移到 pinned host，GPU 只保留 resident 尾頁與 hot LRU，每步在 GPU 上解析 top-k。頁數與槽數為示意。',
+    alt: '每步的 top-k 依序在 resident 尾頁、hot LRU 中查找，沒命中的從 pinned host 搬進 hot LRU 並淘汰最久未用的槽，sparse MLA 只讀這些列',
+    ver: [['HiSparse', 'v0.30.0', '，experimental'], ['QSA 支援', 'v0.35.0']],
+    note: '限制：只支援有 <code>index_topk</code> 的 DSA 或有 <code>indexer_budget</code> 的 QSA，平台為 CUDA；不支援 PP、DCP 與 <code>cudagraph_mode=FULL</code>。搭配 IndexCache 時，共用同一 indexer 的層共用一份 LRU。',
+    build(S) {
+      S.zone('zg', 10, 10, 780, 176, 'GPU', 'zC');
+      S.zone('zh', 10, 216, 780, 194, 'pinned host 記憶體', 'zB');
+      S.box('idx', 30, 44, 150, 56, 'indexer KV\n留在 GPU', { size: 12.5 });
+      S.text('rlab', 210, 34, 'resident 尾頁', { size: 12, cls: 't-b t-mute' });
+      RES.forEach((p, j) => S.box('rs' + j, 210 + j * 36, 48, 32, 32, p, { size: 12 }));
+      S.text('hlab', 380, 34, 'hot LRU（8 槽）', { size: 12, cls: 't-b t-mute' });
+      HOT.forEach((p, j) => S.box('ht' + j, 380 + j * 36, 48, 32, 32, p, { size: 12 }));
+      S.box('run', 30, 116, 150, 56, 'HiSparseRuntime\n（worker）', { size: 12.5 });
+      S.box('mla', 210, 116, 250, 56, 'sparse MLA\n只讀 top-k 列', { size: 12.5 });
+      S.box('tkl', 560, 116, 216, 56, '本步 top-k\n—', { size: 12.5 });
+      S.arrow('rd1', [[282, 80], [282, 114]]);
+      S.arrow('rd2', [[432, 80], [432, 114]]);
+      S.arrow('dma', [[500, 252], [500, 82]], { label: 'DMA（miss）', at: [508, 201], anchor: 'start' });
+      S.box('coord', 30, 250, 150, 56, 'HiSparseCoordinator\n（scheduler 端）', { size: 12 });
+      S.arrow('a_cc', [[105, 306], [105, 328]]);
+      S.box('conn', 30, 330, 150, 56, 'HiSparseConnector', { size: 12.5 });
+      S.arrow('a_cr', [[180, 358], [196, 358], [196, 144], [182, 144]], { label: 'metadata', at: [196, 201] });
+      S.text('hplab', 210, 246, '主 sparse KV（全部 token）', { size: 12, cls: 't-b t-mute' });
+      for (let j = 0; j < 24; j++) S.box('hp' + j, HX(j), HY(j), 40, 36, 'p' + j, { size: 12 });
+      S.chip('m2', ...hc(2), 'p2', { op: 0, c: 'warn' });
+      S.chip('m16', ...hc(16), 'p16', { op: 0, c: 'warn' });
+    },
+    steps: [
+      { t: '主 KV 在 host，GPU 只留一小部分', d: 'GPU 上只有 indexer KV、最近幾頁的 resident 副本，以及一個 hot LRU；完整的 sparse KV 放在 pinned host，用 <code>host_pool_gib</code> 決定大小。' },
+      {
+        t: 'Indexer 算出本步 top-k', d: 'Indexer KV 仍在 GPU，所以 top-k 可以照常在 GPU 上算出。這一步要讀 6 列（示意）。',
+        do(S) { S.label('tkl', '本步 top-k\np2 p7 p11 p16 p21 p22'); S.hl(['idx', 'tkl', ...TOPK.map(j => 'hp' + j)]); }
+      },
+      {
+        t: '先查 resident 尾頁', d: '最近的頁常駐在 GPU，p21、p22 命中，直接讀。',
+        do(S) { S.paint(['rs1', 'rs2'], 's', 'ok'); S.hl(['run']); }
+      },
+      {
+        t: '再查 hot LRU', d: '最近用過的頁留在 hot LRU，p7、p11 命中，也不必碰 host。',
+        do(S) { S.paint(['ht1', 'ht2'], 's', 'ok'); }
+      },
+      {
+        t: '沒命中的從 host 搬上來', d: 'p2、p16 只在 host，<code>HiSparseRuntime</code> 把它們拷進 hot LRU，淘汰最久沒用的槽。整個解析在 GPU 上完成：可被 CUDA graph 擷取，也不需要 CPU 讀回。',
+        ms: 2200,
+        do(S) {
+          S.paint(['hp2', 'hp16'], 't', 'warn'); S.paint(['ht0', 'ht3'], 't', 'hot');
+          S.on('dma'); S.flow('dma');
+          S.show(['m2', 'm16']);
+          S.move('m2', [[hc(2)[0], 252], [500, 252], [500, 96], hotc(0)], 1300);
+          S.move('m16', [[hc(16)[0], 303], [500, 303], [500, 96], hotc(3)], 1300, 250);
+          S.after(1600, () => { S.hide(['m2', 'm16']); S.label('ht0', 'p2'); S.label('ht3', 'p16'); S.paint(['ht0', 'ht3'], 's', 'ok'); });
+        }
+      },
+      {
+        t: 'Sparse MLA 只讀這 6 列', d: 'Attention kernel 從 resident 與 hot 槽讀出 top-k 的 KV；其餘大部分 KV 這一步完全不必在 GPU 上。',
+        do(S) { S.on('dma', false); S.on(['rd1', 'rd2']); S.hl(['mla']); S.ping('mla'); }
+      },
+      {
+        t: 'Scheduler 端管 host block', d: '<code>HiSparseCoordinator</code> 管理 host block、prefix 與 spill，經 <code>HiSparseConnector</code> 把 metadata 傳給 worker。啟用方式：<code>--kv-transfer-config</code> 指定 <code>"kv_connector":"HiSparseConnector"</code>，並在 <code>kv_connector_extra_config</code> 設 <code>host_pool_gib</code>。',
+        do(S) { S.on(['rd1', 'rd2'], false); S.on(['a_cc', 'a_cr']); S.hl(['coord', 'conn', 'run']); }
+      }
+    ]
+  });
+}
+
+{
+  const R = [['A', 'lora-1', 'r1'], ['B', 'lora-2', 'r2'], ['C', 'base', 'grey'], ['D', 'lora-1', 'r1'], ['E', 'lora-3', 'r3']];
+  const RY = r => 44 + r * 56;
+  const WPARK = { A: 270, B: 330, C: 390, D: 450 };
+  const SUM = { A: 280, B: 340, D: 400, C: 460 };
+  VA.add({
+    ch: 'ch-model', id: 'lora', h: 420,
+    title: 'Multi-LoRA：一批混跑多個 adapter',
+    lead: '同一個 base model 可以在同一個 batch 裡服務掛不同 adapter 的請求：base weight 整批算一次，LoRA 只對各自的 token 補上低秩的修正。',
+    alt: '五個請求分別使用 lora-1、lora-2、只用 base 與 lora-3；base weight 整批共用，Punica kernel 依 token 的 adapter 做 shrink 與 expand，GPU slot 數受 max_loras 限制，CPU 端有 LRU cache',
+    ver: [['multi-LoRA', 'v0.3.0', '，V1 v0.7.3'], ['執行期載入 adapter', 'v0.6.1'], ['LoRA resolver', 'v0.8.5'], ['MoE LoRA', 'v0.11.1']],
+    build(S) {
+      S.zone('zb', 10, 10, 190, 400, '本步 batch', 'zA');
+      S.zone('zg', 210, 10, 360, 400, 'GPU worker（一個 linear 層）', 'zC');
+      S.zone('zc', 580, 10, 210, 400, 'CPU', 'zB');
+      R.forEach(([n, a, c], r) => {
+        S.box('n' + n, 24, RY(r), 40, 32, n, { v: 's', c, tcls: 't-k' });
+        S.text('a' + n, 74, RY(r) + 16, a, { size: 13 });
+      });
+      S.text('enote', 24, 330, '超過 max_loras，等下一步', { size: 12, c: 'hot', op: 0 });
+      S.arrow('a_in', [[200, 150], [218, 150]], { head: false });
+      S.arrow('a_in1', [[218, 150], [218, 89], [228, 89]]);
+      S.arrow('a_in2', [[218, 150], [218, 198], [228, 198]]);
+      S.box('W', 230, 44, 320, 90, 'base weight W\n整批共用，一次矩陣乘法', { size: 13 });
+      S.box('shr', 230, 170, 150, 56, 'shrink\nx · A（降到 rank r）', { size: 12.5 });
+      S.box('exp', 400, 170, 150, 56, 'expand\n· B（升回 hidden）', { size: 12.5 });
+      S.arrow('a_ws', [[390, 134], [390, 260]], { label: 'x·W', at: [390, 244] });
+      S.arrow('a_se', [[380, 198], [398, 198]]);
+      S.arrow('a_es', [[475, 226], [475, 260]]);
+      S.box('sum', 230, 262, 320, 50, '輸出 = x·W + x·A·B', { size: 13 });
+      S.text('slt', 230, 336, 'GPU LoRA slot（--max-loras 2，示意）', { size: 12, cls: 't-b t-mute' });
+      S.box('sl0', 230, 350, 150, 44, 'lora-1', { v: 't', c: 'r1', size: 13 });
+      S.box('sl1', 400, 350, 150, 44, 'lora-2', { v: 't', c: 'r2', size: 13 });
+      S.text('lrt', 596, 44, 'LoRA LRU cache', { size: 13, cls: 't-b' });
+      [['lora-1', 'r1'], ['lora-2', 'r2'], ['lora-3', 'r3'], ['lora-4', 'r4']].forEach(([a, c], k) => S.box('c' + k, 596, 62 + k * 50, 178, 40, a, { v: 't', c, size: 13 }));
+      S.box('res', 596, 330, 178, 56, 'resolver\nfilesystem／HF Hub', { size: 12.5 });
+      S.arrow('a_res', [[685, 328], [685, 256]], { label: '執行期載入', at: [693, 292], anchor: 'start' });
+      R.slice(0, 4).forEach(([n, , c], r) => S.chip('k' + n, 150, RY(r) + 16, n, { op: 0, c, w: 28 }));
+      S.chip('l3', 685, 182, 'lora-3', { op: 0, c: 'r3' });
+      S.chip('l5', 685, 358, 'lora-5', { op: 0, c: 'warn' });
+    },
+    steps: [
+      { t: '一批混了多個 adapter', d: 'A、D 用 lora-1，B 用 lora-2，C 只用 base model，E 要 lora-3。圖中 <code>--max-loras</code> 以 2 示意（預設 1），<code>--max-lora-rank</code> 預設 16。' },
+      {
+        t: 'Scheduler 限制每步的 adapter 數', d: '每一步不同 adapter 的數量不能超過 <code>max_loras</code>。排進 E 會讓這一步需要 3 個 adapter，所以 E 先留在 waiting。',
+        do(S) { S.dim(['nE', 'aE']); S.show('enote'); }
+      },
+      {
+        t: 'Base weight 一次算完整批', d: '所有 token 共用同一份 base weight，照常做一次大矩陣乘法，不因 adapter 不同而拆批。',
+        do(S) {
+          S.hl(['W']); S.on(['a_in', 'a_in1']);
+          ['A', 'B', 'C', 'D'].forEach((n, k) => { S.show('k' + n); S.move('k' + n, [[210, 150], [WPARK[n], 134]], 900, k * 120); });
+        }
+      },
+      {
+        t: 'Punica shrink／expand 只補各自的 LoRA', d: '<code>PunicaWrapperGPU</code> 的 Triton kernel 依每個 token 的 adapter 索引，先乘低秩的 A（shrink）再乘 B（expand），加回 base 的輸出；C 沒有 LoRA，直接用 x·W。',
+        ms: 2400,
+        do(S) {
+          S.on(['a_in', 'a_in1'], false); S.on(['a_in2', 'a_se', 'a_es', 'a_ws']); S.hl(['shr', 'exp', 'sum']);
+          [['A', 260, 430], ['B', 305, 475], ['D', 350, 520]].forEach(([n, x1, x2], k) =>
+            S.move('k' + n, [[x1, 226], [x2, 226], [SUM[n], 312]], 1600, k * 150));
+          S.move('kC', [[390, 260], [SUM.C, 312]], 1200, 300);
+          S.ping(['sl0', 'sl1'], 'cob', 500);
+        }
+      },
+      {
+        t: 'GPU slot 換成下一步要的 adapter', d: '<code>LRUCacheWorkerLoRAManager</code> 管 GPU slot 與 CPU 端的 LRU。B 完成後 lora-2 不再需要，下一步排 E 時把 lora-3 從 CPU 換進這個 slot。',
+        ms: 2000,
+        do(S) {
+          S.on(['a_in2', 'a_se', 'a_es', 'a_ws'], false); S.hl([]);
+          S.hide(['kA', 'kB', 'kC', 'kD']); S.dim(['nB', 'aB']); S.label('aB', '完成');
+          S.show('l3'); S.move('l3', [[575, 182], [575, 372], [475, 372]], 1200);
+          S.after(1250, () => { S.hide('l3'); S.label('sl1', 'lora-3'); S.color('sl1', 'r3'); S.hide('enote'); S.dim(['nE', 'aE'], false); S.label('aE', 'lora-3（排入）'); S.hl(['sl1']); });
+        }
+      },
+      {
+        t: '執行期載入新 adapter', d: '設 <code>VLLM_ALLOW_RUNTIME_LORA_UPDATING=1</code> 才開放 <code>/v1/load_lora_adapter</code>；請求的 model 名稱還沒載入時，<code>resolve_lora</code> 依序詢問已註冊的 resolver（filesystem、HF Hub）。只能用在可信環境，也不能搭配多個 API server。',
+        ms: 1800,
+        do(S) {
+          S.hl(['res']); S.on('a_res'); S.show('l5'); S.move('l5', [[685, 232]], 1000);
+          S.after(1050, () => { S.hide('l5'); S.label('c3', 'lora-5'); S.color('c3', 'warn'); S.hl(['c3']); });
+        }
+      }
+    ]
+  });
+}
+
+{
+  const TOK = ['請', '描', '述', '這', '張', '圖', 'img', 'img', 'img', 'img', 'img', 'img', 'img', 'img', '的', '內', '容'];
+  const PH = [6, 7, 8, 9, 10, 11, 12, 13];
+  const PX = j => 24 + j * 44;
+  const cut = 24 + 6 * 44 - 3;
+  VA.add({
+    ch: 'ch-model', id: 'mm', h: 430,
+    title: '多模態：兩層快取與 encoder budget',
+    lead: '圖片先在 API server 前處理，再由 worker 的 ViT 算出 embedding，最後填進 prompt 裡的 placeholder。前處理結果與 encoder 輸出各有一層快取，每步的 encoder 計算量另有預算。token 數為示意。',
+    alt: '圖片經 HF processor 與 processor cache 進入 EngineCore；scheduler 依 encoder budget 決定這一步能否排入圖片，ViT 輸出存進 encoder cache 後填入 prompt 的 placeholder token',
+    ver: [['processor cache', 'v0.6.5', '，shm 模式 v0.11.0'], ['encoder cache 與 budget', 'v0.6.4'], ['ViT CUDA graph', 'v0.19.0'], ['EPD 拆分', 'v0.11.1'], ['--encoder-cache-size', 'v0.35.0']],
+    build(S) {
+      S.zone('zA', 10, 10, 240, 240, 'API server', 'zA');
+      S.zone('zB', 260, 10, 270, 240, 'EngineCore', 'zB');
+      S.zone('zC', 540, 10, 250, 240, 'GPU worker', 'zC');
+      S.box('img', 30, 40, 200, 50, 'image（一張圖）', { size: 13 });
+      S.arrow('a1', [[130, 90], [130, 110]]);
+      S.box('hfp', 30, 112, 200, 50, 'HF processor\n（很慢）', { size: 13 });
+      S.arrow('a2', [[130, 162], [130, 182]]);
+      S.box('pc', 30, 184, 200, 50, 'processor cache\n依內容 hash', { size: 12.5 });
+      S.arrow('a3', [[230, 209], [255, 209], [255, 65], [278, 65]]);
+      S.box('pce', 280, 40, 230, 50, 'processor cache（engine 端）', { size: 12.5 });
+      S.arrow('a4', [[395, 90], [395, 110]]);
+      S.box('sch', 280, 112, 230, 50, 'Scheduler\nencoder budget', { size: 13 });
+      S.arrow('a5', [[395, 162], [395, 182]]);
+      S.box('ecm', 280, 184, 230, 50, 'EncoderCacheManager\n依 mm_hash 計參照', { size: 12.5 });
+      S.arrow('a6', [[510, 137], [535, 137], [535, 65], [558, 65]]);
+      S.box('vit', 560, 40, 210, 50, 'ViT encoder', { size: 13 });
+      S.arrow('a7', [[665, 90], [665, 110]]);
+      S.box('ecg', 560, 112, 210, 50, 'encoder cache\n（embeddings）', { size: 13 });
+      S.arrow('a8', [[665, 162], [665, 182]]);
+      S.box('lm', 560, 184, 210, 50, 'LM forward', { size: 13 });
+      S.text('pl', 24, 276, 'prompt（示意）', { size: 13, cls: 't-b' });
+      TOK.forEach((t, j) => S.box('p' + j, PX(j), 290, 38, 34, t, PH.includes(j) ? { v: 'g', size: 12 } : { size: 13 }));
+      S.arrow('cut', [[cut, 284], [cut, 332]], { head: false, cls: 'dash', op: 0 });
+      S.text('cutl', cut, 346, '本步截在圖片前', { anchor: 'middle', size: 12, c: 'hot', op: 0 });
+      S.text('bl', 24, 366, 'encoder budget = max(max_num_batched_tokens, 最大單一 item)', { size: 12, cls: 't-mute' });
+      S.bar('bud', 24, 380, 360, 14, { f: 1, c: 'ok' });
+      S.text('budl', 394, 387, '本步剩餘的 encoder budget', { size: 12 });
+      S.bar('need', 24, 402, 360, 14, { f: 0.6, c: 'warn' });
+      S.text('needl', 394, 409, '這張圖需要的量', { size: 12 });
+      S.chip('hk', 130, 234, 'hash', { op: 0 });
+      S.chip('ik', 395, 162, 'image', { op: 0 });
+      S.chip('hh', 395, 234, 'mm_hash 命中', { op: 0, c: 'ok' });
+    },
+    steps: [
+      { t: '一個帶圖片的請求', d: '圖片在 prompt 裡占一段 placeholder token（示意 8 個），內容要等 ViT encoder 算出 embedding 才能填進去。' },
+      {
+        t: 'API server：processor cache', d: 'HF processor 很慢，<code>BaseMultiModalProcessor</code> 的輸出依內容 hash 快取在 API 與 engine 兩端。<code>lru</code> 模式命中時只送 key，<code>shm</code> 模式改走共享記憶體；大小由 <code>--mm-processor-cache-gb</code>（預設 4）決定。',
+        ms: 1800,
+        do(S) { S.hl(['img', 'hfp', 'pc', 'pce']); S.on(['a1', 'a2', 'a3']); S.show('hk'); S.move('hk', [[240, 209], [255, 209], [255, 96], [395, 96]], 1200); S.after(1250, () => S.hide('hk')); }
+      },
+      {
+        t: '預算不夠：截在圖片之前', d: '這一步的 encoder budget 或 encoder cache 空間不夠時，scheduler 只排圖片前面的文字 token，整張圖留到下一步；encoder 通常是雙向 attention，一個 item 要一次算完。',
+        do(S) {
+          S.on(['a1', 'a2', 'a3'], false); S.hl(['sch', 'p0', 'p1', 'p2', 'p3', 'p4', 'p5']);
+          S.fill('bud', 0.25); S.barc('bud', 'hot'); S.on('cut', 'hot'); S.show(['cut', 'cutl']);
+        }
+      },
+      {
+        t: '下一步：排入圖片並跑 ViT', d: '預算重置後夠了，scheduler 把整張圖排進來，<code>EncoderCacheManager</code> 先依 <code>mm_hash</code> 配好空間；ViT 在 worker 上算出 embedding，存進 encoder cache。',
+        ms: 2000,
+        do(S) {
+          S.hide(['cut', 'cutl']); S.fill('bud', 1); S.barc('bud', 'ok');
+          S.hl(['ecm', 'vit', ...PH.map(j => 'p' + j)]); S.on(['a6', 'a7']);
+          S.show('ik'); S.move('ik', [[510, 137], [535, 137], [535, 96], [665, 96], [665, 162]], 1400); S.after(1450, () => S.hide('ik'));
+        }
+      },
+      {
+        t: 'Embedding 填進 placeholder', d: 'LM forward 時，placeholder token 換成 encoder cache 裡的 embedding，與文字 token 一起進入語言模型。',
+        do(S) { S.on(['a6', 'a7'], false); S.on('a8'); S.hl(['ecg', 'lm']); PH.forEach((j, k) => S.after(k * 90, () => { S.paint('p' + j, 's', 'warn'); S.label('p' + j, 'emb'); })); }
+      },
+      {
+        t: '同一張圖再出現：直接命中', d: '<code>EncoderCacheManager</code> 以 <code>mm_hash</code> 計參照，空間不足時才 evict。另一個請求帶同一張圖時直接重用 embedding，不再跑 ViT；<code>--encoder-cache-size</code> 可直接指定大小。',
+        ms: 1800,
+        do(S) { S.on('a8', false); S.dim('vit'); S.hl(['ecm', 'ecg']); S.show('hh'); S.move('hh', [[520, 234], [535, 234], [535, 172], [665, 172]], 1200); S.after(1250, () => S.hide('hh')); }
+      },
+      {
+        t: 'ViT 加速與拆分', d: '<code>--mm-encoder-tp-mode data</code>（v0.10.2）讓每個 TP rank 持有完整 encoder、分片處理影像；<code>cudagraph_mm_encoder</code> 擷取 encoder 的 CUDA graph。兩者預設都關、需要模型支援；encoder 也能拆成獨立 instance（EPD／EC connector）。',
+        do(S) { S.dim('vit', false); S.label('vit', 'ViT encoder\ndata TP／CUDA graph（選用）'); S.hl(['vit']); }
+      }
+    ]
+  });
+}
+
+/* Page runner: builds chapters/scenes, step lists, controls, autoplay, hash routing, test/shot modes. */
+{
+  const { Stage, mk, warns, RM } = VA;
+  const chapters = VA.chapters.filter(c => c.scenes.length);
+  const ICON = {
+    prev: '<path d="M14.5 5 7.5 12l7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    next: '<path d="m9.5 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    play: '<path d="M7.5 4.8v14.4L19 12z" fill="currentColor"/>',
+    pause: '<path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/>',
+    replay: '<path d="M5 12a7 7 0 1 0 2.05-4.95M5 4.6v4.2h4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+  const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+  const main = document.getElementById('main'), toc = document.getElementById('toc');
+  const all = [];
+  toc.innerHTML = chapters.map(c => `<a href="#${c.id}">${c.title}</a>`).join('');
+  main.innerHTML = chapters.map(c => `
+    <section class="chap" id="${c.id}" aria-labelledby="${c.id}-h"><div class="wrap"><h2 id="${c.id}-h">${c.title}</h2>${c.lead ? `<p>${c.lead}</p>` : ''}</div></section>
+    ${c.scenes.map(s => `
+    <section class="scene" id="${s.id}" aria-labelledby="${s.id}-h"><div class="wrap">
+      <h3 id="${s.id}-h">${s.title}</h3>${s.lead ? `<p class="lead">${s.lead}</p>` : ''}
+      <div class="sb">
+        <div class="stagecol">
+          <div class="stage"><svg class="vx" viewBox="0 0 ${s.w || 800} ${s.h}" role="img" aria-label="${s.alt || s.title}"></svg></div>
+          <div class="ctrl">
+            <button type="button" data-a="replay" aria-label="從頭播放">${ico('replay')}</button>
+            <button type="button" data-a="prev" aria-label="上一步">${ico('prev')}</button>
+            <button type="button" data-a="play" class="pp" aria-label="播放">${ico('play')}</button>
+            <button type="button" data-a="next" aria-label="下一步">${ico('next')}</button>
+            <span class="cnt" aria-live="polite"></span>
+            <span class="dots">${s.steps.map(() => '<i></i>').join('')}</span>
+          </div>
+          ${s.ver && s.ver.length ? `<ul class="vers" aria-label="相關功能首發版本">${s.ver.map(v => `<li>${v[0]} <b>${v[1]}</b>${v[2] ? ` ${v[2]}` : ''}</li>`).join('')}</ul>` : ''}
+          ${s.note ? `<p class="note">${s.note}</p>` : ''}
+        </div>
+        <ol class="steps">${s.steps.map((st, i) => `<li><button type="button" data-k="${i}"><b>${st.t}</b><span>${st.d}</span></button></li>`).join('')}</ol>
+      </div>
+    </div></section>`).join('')}`).join('');
+
+  for (const c of chapters) for (const s of c.scenes) {
+    const sec = document.getElementById(s.id);
+    Object.assign(s, { sec, svg: sec.querySelector('svg'), lis: [...sec.querySelectorAll('.steps li')], dots: [...sec.querySelectorAll('.dots i')], cnt: sec.querySelector('.cnt'), pp: sec.querySelector('.pp'), k: 0, playing: false, touched: false });
+    all.push(s);
+    sec.querySelector('.ctrl').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return; s.touched = true;
+      const a = b.dataset.a;
+      if (a === 'play') { s.playing ? pause(s) : play(s); }
+      else if (a === 'replay') { render(s, 0, true); play(s); }
+      else if (a === 'prev') { pause(s); if (s.k > 0) render(s, s.k - 1, true); }
+      else if (a === 'next') { pause(s); if (s.k < s.steps.length - 1) render(s, s.k + 1, true); }
+    });
+    sec.querySelector('.steps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; s.touched = true; pause(s); render(s, +b.dataset.k, true); });
+    sec.addEventListener('keydown', e => {
+      if (e.target.closest('input,textarea')) return;
+      if (e.key === 'ArrowRight' && s.k < s.steps.length - 1) { pause(s); render(s, s.k + 1, true); e.preventDefault(); }
+      if (e.key === 'ArrowLeft' && s.k > 0) { pause(s); render(s, s.k - 1, true); e.preventDefault(); }
+    });
+  }
+
+  function ui(s) {
+    s.lis.forEach((li, i) => { li.classList.toggle('on', i === s.k); li.classList.toggle('done', i < s.k); });
+    s.dots.forEach((d, i) => d.classList.toggle('on', i <= s.k));
+    s.cnt.textContent = `${s.k + 1} / ${s.steps.length}`;
+    s.pp.innerHTML = ico(s.playing ? 'pause' : 'play');
+    s.pp.setAttribute('aria-label', s.playing ? '暫停' : '播放');
+  }
+  function render(s, k, animate) {
+    if (s.S) s.S.kill();
+    clearTimeout(s.timer);
+    if (s.root) s.root.remove();
+    s.root = mk('g', null, s.svg);
+    const S = new Stage(s.svg, s.root, s.w || 800, s.h); s.S = S;
+    s.svg.classList.add('instant'); S.instant = true;
+    s.build(S);
+    for (let i = 0; i < k; i++) s.steps[i].do && s.steps[i].do(S);
+    s.k = k; ui(s);
+    if (!animate || RM) { s.steps[k].do && s.steps[k].do(S); s.svg.getBoundingClientRect(); s.svg.classList.remove('instant'); S.instant = false; return; }
+    s.svg.getBoundingClientRect(); getComputedStyle(s.root).opacity;
+    s.svg.classList.remove('instant'); S.instant = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (s.S === S && s.steps[k].do) s.steps[k].do(S); }));
+  }
+  const dwell = st => (st.ms || 1500) + Math.min(9000, Math.max(3000, (st.t + st.d).replace(/<[^>]+>/g, '').length * 62));
+  function play(s) {
+    if (s.k >= s.steps.length - 1) render(s, 0, true);
+    s.playing = true; ui(s); tick(s);
+  }
+  function tick(s) {
+    clearTimeout(s.timer); if (!s.playing) return;
+    s.timer = setTimeout(() => {
+      if (!s.playing) return;
+      if (s.k < s.steps.length - 1) { render(s, s.k + 1, true); tick(s); } else { s.playing = false; ui(s); }
+    }, dwell(s.steps[s.k]));
+  }
+  function pause(s) { s.playing = false; clearTimeout(s.timer); ui(s); }
+
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('test')) {
+    const out = { errors: [], warns: [], overflow: [], overlap: [] };
+    for (const s of all) for (let k = 0; k < s.steps.length; k++) {
+      try { render(s, k, false); } catch (e) { out.errors.push(`${s.id}:${k} ${e.message}`); continue; }
+      const box = s.svg.getBoundingClientRect(), sx = box.width / (s.w || 800);
+      const vis = [...s.svg.querySelectorAll('text')].filter(t => {
+        if (!t.textContent.trim()) return false;
+        for (let p = t; p && p !== s.svg; p = p.parentNode) if (parseFloat(getComputedStyle(p).opacity) < 0.05) return false;
+        return true;
+      }).map(t => ({ t, r: t.getBoundingClientRect() }));
+      for (const { t, r } of vis) if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1) out.overflow.push(`${s.id}:${k} "${t.textContent}"`);
+      for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+        const a = vis[i].r, b = vis[j].r, w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 2 * sx && h > 3 * sx) out.overlap.push(`${s.id}:${k} "${vis[i].t.textContent}" x "${vis[j].t.textContent}"`);
+      }
+    }
+    out.warns = [...new Set(warns)];
+    const pre = document.createElement('pre'); pre.id = 'testout'; pre.textContent = JSON.stringify(out, null, 1); document.body.prepend(pre);
+  } else if (qs.get('shot')) {
+    const [id, k] = qs.get('shot').split(':');
+    document.body.classList.add('shot');
+    for (const s of all) if (s.id !== id) s.sec.style.display = 'none'; else render(s, Math.min(+k || 0, s.steps.length - 1), false);
+    document.querySelectorAll('.chap,.strip,.toc,footer').forEach(e => e.style.display = 'none');
+  } else {
+    for (const s of all) render(s, 0, false);
+    if (!RM && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver(es => {
+        for (const en of es) {
+          const s = all.find(x => x.svg === en.target); if (!s) continue;
+          if (en.isIntersecting && en.intersectionRatio >= 0.6) { if (!s.touched && !s.seen) { s.seen = true; play(s); } }
+          else if (s.playing && en.intersectionRatio < 0.2) pause(s);
+        }
+      }, { threshold: [0, 0.2, 0.6] });
+      for (const s of all) io.observe(s.svg);
+    }
+    const go = () => { const id = location.hash.slice(1); if (!id) return; const el = document.getElementById(id); if (el) el.scrollIntoView(); };
+    addEventListener('hashchange', go); go();
+  }
+}
+
+</script>
+</body>
+</html>

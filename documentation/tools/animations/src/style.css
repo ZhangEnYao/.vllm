@@ -1,0 +1,98 @@
+/* VOICE   work: a precise engineering explainer, calm and exact
+   IDEA    a datasheet of live schematics: every mechanism drawn as a timing/flow diagram that plays step by step
+   PICTURE per scene one large animated SVG schematic (processes, KV blocks, GPUs, tokens) beside its numbered step strip
+   COLOUR  white ground, black ink, cobalt #1240e0 title strip and active path, pale #eef2ff zones, orange-red for evict/reject; night #0a0d18
+   TYPE    Space Grotesk 600 for titles and figures, Inter + Noto Sans TC for text
+   LAYOUT  cobalt strip with chapter links; each scene = sticky schematic + controls left, step list right; below 900px schematic, controls, steps */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e6eaf6);--mute:light-dark(#566079,#9aa4c0);
+--line:light-dark(#c9d1e4,#2b3558);--card:light-dark(#ffffff,#10162a);--zone:light-dark(#eef2ff,#111a33);
+--cob:light-dark(#1240e0,#6d8bff);--strip:light-dark(#1240e0,#0f2a9e);
+--zA:light-dark(#eef2ff,#121b3a);--zB:light-dark(#fff2e3,#2a1c0d);--zC:light-dark(#e8f5ef,#0e2620);
+--r1:light-dark(#1240e0,#6d8bff);--r2:light-dark(#d9600b,#ff9c52);--r3:light-dark(#0b8a96,#3fd0dc);--r4:light-dark(#9c2f98,#e483dd);
+--hot:light-dark(#e0204b,#ff5b7c);--ok:light-dark(#178a3d,#47d27a);--warn:light-dark(#b77700,#ffc14d);--grey:light-dark(#8a93a8,#6b7592)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.1;text-wrap:balance;margin:0}
+a{color:var(--cob)}
+code{font:.88em/1.4 "JetBrains Mono",ui-monospace,Consolas,monospace;background:var(--zone);padding:.08em .32em;border-radius:4px;overflow-wrap:break-word}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.strip{background:var(--strip);color:#fff;padding:18px 0 14px}
+.strip h1{font-size:clamp(28px,3.6vw,40px)}
+.strip p{margin:6px 0 0;max-width:80ch;color:#dfe6ff}
+.strip a{color:#fff}
+.toc{position:relative;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.toc .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
+.toc a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:6px;white-space:nowrap}
+.toc a:hover,.toc a:focus-visible{background:var(--zone);outline:none}
+@media(min-width:900px){.toc{position:sticky;top:0}}
+.chap{padding:clamp(22px,3vw,40px) 0 0}
+.chap h2{font-size:clamp(28px,3.4vw,38px)}
+.chap>.wrap>p{margin:8px 0 0;max-width:72ch;color:var(--mute)}
+.scene{padding:16px 0 28px;border-bottom:1px solid var(--line)}
+.scene h3{font-size:clamp(21px,2.4vw,26px)}
+.scene .lead{margin:6px 0 14px;max-width:78ch;color:var(--mute)}
+.lead code{white-space:nowrap}
+.sb{display:grid;grid-template-columns:minmax(0,1fr);gap:18px 26px}
+@media(min-width:900px){.sb{grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start}.stagecol{position:sticky;top:64px}}
+.stage{background:var(--zone);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.stage svg{display:block;width:100%;height:auto}
+@media(max-width:640px){.stage svg{min-width:600px}}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.ctrl button{width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:grid;place-items:center;cursor:pointer}
+.ctrl button:hover{border-color:var(--cob)}
+.ctrl button:focus-visible{outline:2px solid var(--cob);outline-offset:2px}
+.ctrl button.pp{background:var(--cob);border-color:var(--cob);color:#fff}
+.ctrl svg{width:18px;height:18px}
+.ctrl .cnt{font:600 15px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums;margin-left:4px;white-space:nowrap}
+.ctrl .dots{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.ctrl .dots i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.ctrl .dots i.on{background:var(--cob)}
+.vers{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0;padding:0}
+.vers li{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--card)}
+.vers b{font-family:"Space Grotesk",sans-serif;color:var(--cob);white-space:nowrap}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:4px;counter-reset:s}
+.steps li{counter-increment:s}
+.steps button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:30px minmax(0,1fr);gap:2px 10px;width:100%;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--mute)}
+.steps button::before{content:counter(s);grid-row:span 2;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font:600 13px/1 "Space Grotesk",sans-serif;color:var(--mute)}
+.steps b{color:var(--ink);font-weight:600;font-size:15.5px}
+.steps span{font-size:15px;line-height:1.55}
+.steps button:hover{background:var(--zone)}
+.steps button:focus-visible{outline:2px solid var(--cob)}
+.steps li.on button{background:var(--zone);color:var(--ink)}
+.steps li.on button::before{background:var(--cob);border-color:var(--cob);color:#fff}
+.steps li.done button::before{border-color:var(--cob);color:var(--cob)}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+footer{padding:28px 0 40px;color:var(--mute);font-size:14px}
+/* schematic primitives */
+.vx text{font-family:Inter,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;fill:var(--ink);font-size:14px;dominant-baseline:central}
+.vx .t-mute{fill:var(--mute)}
+.vx .t-b{font-weight:600}
+.vx .t-k{font-family:"Space Grotesk",sans-serif;font-weight:600}
+.vx .tw{transition:transform .8s cubic-bezier(.45,0,.2,1),opacity .5s ease}
+.vx .b>rect,.vx .b>circle{transition:fill .45s,stroke .45s,stroke-width .3s;stroke-width:1.5}
+.vx .b.n>rect,.vx .b.n>circle{fill:var(--card);stroke:var(--line)}
+.vx .b.t>rect,.vx .b.t>circle{fill:color-mix(in srgb,var(--c,var(--cob)) 16%,var(--card));stroke:var(--c,var(--cob))}
+.vx .b.s>rect,.vx .b.s>circle{fill:var(--c,var(--cob));stroke:var(--c,var(--cob))}
+.vx .b.s>text{fill:#fff}
+.vx .b.g>rect{fill:none;stroke:var(--line);stroke-dasharray:4 3}
+.vx .b.hl>rect,.vx .b.hl>circle{stroke:var(--cob);stroke-width:3}
+.vx .b>text{transition:fill .45s}
+.vx .zone>rect{stroke:none}
+.vx .zone.zA>rect{fill:var(--zA)}.vx .zone.zB>rect{fill:var(--zB)}.vx .zone.zC>rect{fill:var(--zC)}.vx .zone.zN>rect{fill:var(--card)}
+.vx .ar{fill:none;stroke:var(--grey);stroke-width:1.6;transition:stroke .4s,stroke-width .3s,opacity .5s}
+.vx .ar.on{stroke:var(--cob);stroke-width:2.6}
+.vx .ar.hot{stroke:var(--hot);stroke-width:2.6}
+.vx .ar.ok{stroke:var(--ok);stroke-width:2.6}
+.vx .ar.dash{stroke-dasharray:5 4}
+.vx .ar.flow{stroke-dasharray:7 6;animation:vxflow .7s linear infinite}
+@keyframes vxflow{to{stroke-dashoffset:-13}}
+.vx .bar>.fl{transform-box:fill-box;transform-origin:0 50%;transition:transform .8s cubic-bezier(.45,0,.2,1),fill .4s}
+.vx .bar>.tr{fill:var(--card);stroke:var(--line)}
+.vx .pz{transform-box:fill-box;transform-origin:50% 50%}
+.vx.instant *,.vx.instant{transition:none!important;animation:none!important}
+.vx .lbl{paint-order:stroke;stroke:var(--zone);stroke-width:4px;stroke-linejoin:round}
+@media(prefers-reduced-motion:reduce){.vx *{transition-duration:.01s!important;animation:none!important}}

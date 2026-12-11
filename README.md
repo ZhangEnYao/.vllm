@@ -4,7 +4,9 @@
 
 ## 閱讀
 
-用瀏覽器直接開 `documentation/` 裡的 HTML。頁面是單一檔案，不需要伺服器，兩頁互相連結。
+線上版：<https://zhangenyao.github.io/.vllm/>。main 上的 `documentation/*.html` 有變更時，`.github/workflows/pages.yml` 會自動重新發佈。
+
+在本機閱讀時，用瀏覽器直接開 `documentation/` 裡的 HTML。頁面是單一檔案，不需要伺服器，兩頁互相連結。
 
 - `documentation/vllm-architecture.html`：架構全解與 Feature × Release 盤點。這是 Claude Doc 的離線副本；要留言或填「導入狀態」欄，到[線上版](https://claude.ai/artifact/L1gM1ycXSzaN3vZemxjhNa)。
 - `documentation/vllm-animations.html`：動畫圖解，28 個可逐步播放的場景。
@@ -12,6 +14,7 @@
 ## 目錄
 
 ```
+.github/workflows/pages.yml        把 documentation/*.html 發佈到 GitHub Pages（不抓 submodule）
 .gitmodules                        vllm submodule（ignore = dirty）
 documentation/
   vllm-architecture.html           由 tools/architecture/wrap.py 產生，不要直接改

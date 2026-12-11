@@ -1,0 +1,53 @@
+name: Publish documentation to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "documentation/*.html"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      MAIN_PAGE: vllm-architecture.html
+    steps:
+      # Submodules are not checked out: the site needs only documentation/*.html.
+      - uses: actions/checkout@v5
+      - name: Assemble the site
+        run: |
+          mkdir site
+          cp documentation/*.html site/
+          title="$(sed -n 's:.*<title>\(.*\)</title>.*:\1:p' "documentation/$MAIN_PAGE" | head -n 1)"
+          cat > site/index.html <<HTML
+          <!DOCTYPE html>
+          <html lang="zh-Hant">
+          <head>
+          <meta charset="utf-8">
+          <title>$title</title>
+          <meta http-equiv="refresh" content="0; url=$MAIN_PAGE">
+          <script>location.replace("$MAIN_PAGE" + location.hash);</script>
+          </head>
+          <body><p><a href="$MAIN_PAGE">$title</a></p></body>
+          </html>
+          HTML
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

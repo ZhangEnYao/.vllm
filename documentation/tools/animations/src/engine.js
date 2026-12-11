@@ -1,161 +1,161 @@
 /* Scene engine: chapters -> scenes -> cumulative steps rendered into an SVG schematic. */
-const VA = (() => {
-  const NS = 'http://www.w3.org/2000/svg';
-  const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const Animations = (() => {
+  const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+  const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const chapters = [];
-  const warns = [];
+  const warnings = [];
   function chapter(id, title, lead) { chapters.push({ id, title, lead, scenes: [] }); }
-  function add(def) { const ch = chapters.find(c => c.id === def.ch) || chapters[chapters.length - 1]; def.chObj = ch; ch.scenes.push(def); }
-  function mk(tag, attrs, parent) {
-    const e = document.createElementNS(NS, tag);
-    if (attrs) for (const k in attrs) { const v = attrs[k]; if (v != null && v !== false) e.setAttribute(k, v); }
-    if (parent) parent.appendChild(e);
-    return e;
+  function add(definition) { const owner = chapters.find(candidate => candidate.id === definition.chapter) || chapters[chapters.length - 1]; definition.chapterObject = owner; owner.scenes.push(definition); }
+  function makeElement(tag, attributes, parent) {
+    const element = document.createElementNS(SVG_NAMESPACE, tag);
+    if (attributes) for (const name in attributes) { const value = attributes[name]; if (value != null && value !== false) element.setAttribute(name, value); }
+    if (parent) parent.appendChild(element);
+    return element;
   }
-  function measure(s, size) {
-    let w = 0;
-    for (const ch of String(s)) {
-      const c = ch.codePointAt(0);
-      w += c > 0x2e80 ? 1 : /[A-Z0-9_]/.test(ch) ? 0.64 : ch === ' ' ? 0.3 : 0.56;
+  function measure(text, size) {
+    let width = 0;
+    for (const character of String(text)) {
+      const codePoint = character.codePointAt(0);
+      width += codePoint > 0x2e80 ? 1 : /[A-Z0-9_]/.test(character) ? 0.64 : character === ' ' ? 0.3 : 0.56;
     }
-    return w * size;
+    return width * size;
   }
-  function setText(t, str, lh) {
-    t.textContent = '';
-    const lines = String(str).split('\n');
-    if (lines.length === 1) { t.textContent = lines[0]; return; }
-    const x = t.getAttribute('x') || 0;
-    lines.forEach((ln, i) => { const s = mk('tspan', { x, dy: i === 0 ? -(lines.length - 1) / 2 * lh : lh }, t); s.textContent = ln; });
+  function setText(textElement, text, lineHeight) {
+    textElement.textContent = '';
+    const lines = String(text).split('\n');
+    if (lines.length === 1) { textElement.textContent = lines[0]; return; }
+    const x = textElement.getAttribute('x') || 0;
+    lines.forEach((line, index) => { const span = makeElement('tspan', { x, dy: index === 0 ? -(lines.length - 1) / 2 * lineHeight : lineHeight }, textElement); span.textContent = line; });
   }
-  const mid = pts => {
-    let best = 0, bi = 0;
-    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (d > best) { best = d; bi = i; } }
-    return [(pts[bi][0] + pts[bi - 1][0]) / 2, (pts[bi][1] + pts[bi - 1][1]) / 2];
+  const longestSegmentMiddle = points => {
+    let bestLength = 0, bestIndex = 0;
+    for (let index = 1; index < points.length; index++) { const length = Math.hypot(points[index][0] - points[index - 1][0], points[index][1] - points[index - 1][1]); if (length > bestLength) { bestLength = length; bestIndex = index; } }
+    return [(points[bestIndex][0] + points[bestIndex - 1][0]) / 2, (points[bestIndex][1] + points[bestIndex - 1][1]) / 2];
   };
-  const HEAD = { '': 'url(#vxah)', on: 'url(#vxahOn)', hot: 'url(#vxahHot)', ok: 'url(#vxahOk)' };
+  const ARROWHEAD = { '': 'url(#arrowhead)', on: 'url(#arrowhead-on)', hot: 'url(#arrowhead-hot)', success: 'url(#arrowhead-success)' };
 
   class Stage {
-    constructor(svg, root, W, H) { this.svg = svg; this.root = root; this.W = W; this.H = H; this.el = {}; this.instant = true; this.timers = []; this.anims = []; this.hls = new Set(); }
-    $(x) { return typeof x === 'string' ? this.el[x] : x; }
-    _p(o) { return o && o.parent ? this.$(o.parent) : this.root; }
-    _reg(id, e) { if (id) { if (this.el[id]) warns.push('duplicate id ' + id); this.el[id] = e; } return e; }
-    _xy(e, x, y) { e._x = x; e._y = y; e.style.transform = `translate(${x}px,${y}px)`; }
-    group(id, x = 0, y = 0, o = {}) { const g = mk('g', { class: 'tw' }, this._p(o)); this._xy(g, x, y); if (o.op != null) g.style.opacity = o.op; return this._reg(id, g); }
-    zone(id, x, y, w, h, label, cls = 'zA', o = {}) {
-      const g = mk('g', { class: 'zone tw ' + cls }, this._p(o)); this._xy(g, x, y);
-      mk('rect', { width: w, height: h, rx: o.rx ?? 10 }, g);
+    constructor(svg, root, width, height) { this.svg = svg; this.root = root; this.width = width; this.height = height; this.elements = {}; this.instant = true; this.timers = []; this.animations = []; this.highlighted = new Set(); }
+    resolve(target) { return typeof target === 'string' ? this.elements[target] : target; }
+    _parentOf(options) { return options && options.parent ? this.resolve(options.parent) : this.root; }
+    _register(id, element) { if (id) { if (this.elements[id]) warnings.push('duplicate id ' + id); this.elements[id] = element; } return element; }
+    _place(element, x, y) { element._x = x; element._y = y; element.style.transform = `translate(${x}px,${y}px)`; }
+    group(id, x = 0, y = 0, options = {}) { const group = makeElement('g', { class: 'animated' }, this._parentOf(options)); this._place(group, x, y); if (options.opacity != null) group.style.opacity = options.opacity; return this._register(id, group); }
+    zone(id, x, y, width, height, label, className = 'zone-blue', options = {}) {
+      const group = makeElement('g', { class: 'zone animated ' + className }, this._parentOf(options)); this._place(group, x, y);
+      makeElement('rect', { width: width, height: height, rx: options.rx ?? 10 }, group);
       if (label) {
-        const t = mk('text', { x: o.lx ?? 12, y: o.ly ?? 16, 'text-anchor': o.anchor || 'start', class: 't-b ' + (o.lcls || 't-mute') }, g);
-        t.style.fontSize = (o.size || 13) + 'px'; setText(t, label, 16); g.txt = t;
+        const textElement = makeElement('text', { x: options.labelX ?? 12, y: options.labelY ?? 16, 'text-anchor': options.anchor || 'start', class: 'text-bold ' + (options.labelClass || 'text-muted') }, group);
+        textElement.style.fontSize = (options.size || 13) + 'px'; setText(textElement, label, 16); group.textElement = textElement;
       }
-      if (o.op != null) g.style.opacity = o.op;
-      return this._reg(id, g);
+      if (options.opacity != null) group.style.opacity = options.opacity;
+      return this._register(id, group);
     }
-    box(id, x, y, w, h, label, o = {}) {
-      const g = mk('g', { class: 'b tw ' + (o.v || 'n') + (o.cls ? ' ' + o.cls : '') }, this._p(o));
-      this._xy(g, x, y); g._w = w; g._h = h;
-      if (o.c) g.style.setProperty('--c', `var(--${o.c})`);
-      if (o.circle) mk('circle', { cx: w / 2, cy: h / 2, r: Math.min(w, h) / 2 }, g);
-      else mk('rect', { width: w, height: h, rx: o.rx ?? 6 }, g);
-      const t = mk('text', { x: o.tx ?? w / 2, y: o.ty ?? h / 2, 'text-anchor': o.anchor || 'middle', class: o.tcls || '' }, g);
-      if (o.size) t.style.fontSize = o.size + 'px';
-      setText(t, label ?? '', o.lh || (o.size || 14) * 1.25);
-      g.txt = t;
-      if (o.op != null) g.style.opacity = o.op;
-      return this._reg(id, g);
+    box(id, x, y, width, height, label, options = {}) {
+      const group = makeElement('g', { class: 'box animated ' + (options.variant || 'neutral') + (options.className ? ' ' + options.className : '') }, this._parentOf(options));
+      this._place(group, x, y); group._width = width; group._height = height;
+      if (options.color) group.style.setProperty('--color', `var(--${options.color})`);
+      if (options.circle) makeElement('circle', { cx: width / 2, cy: height / 2, r: Math.min(width, height) / 2 }, group);
+      else makeElement('rect', { width: width, height: height, rx: options.rx ?? 6 }, group);
+      const textElement = makeElement('text', { x: options.textX ?? width / 2, y: options.textY ?? height / 2, 'text-anchor': options.anchor || 'middle', class: options.textClass || '' }, group);
+      if (options.size) textElement.style.fontSize = options.size + 'px';
+      setText(textElement, label ?? '', options.lineHeight || (options.size || 14) * 1.25);
+      group.textElement = textElement;
+      if (options.opacity != null) group.style.opacity = options.opacity;
+      return this._register(id, group);
     }
-    chip(id, x, y, label, o = {}) {
-      const size = o.size || 12.5, w = o.w || Math.max(26, measure(label, size) + 18), h = o.h || 24;
-      const g = this.box(id, 0, 0, w, h, label, { v: o.v || 's', c: o.c || 'cob', size, rx: o.rx ?? h / 2, parent: o.parent, tcls: 't-b', op: o.op });
-      g._cx = true; g._ox = w / 2; g._oy = h / 2; g._fixw = !!o.w; this._xy(g, x - w / 2, y - h / 2);
-      return g;
+    chip(id, x, y, label, options = {}) {
+      const size = options.size || 12.5, width = options.width || Math.max(26, measure(label, size) + 18), height = options.height || 24;
+      const group = this.box(id, 0, 0, width, height, label, { variant: options.variant || 'solid', color: options.color || 'cobalt', size, rx: options.rx ?? height / 2, parent: options.parent, textClass: 'text-bold', opacity: options.opacity });
+      group._centered = true; group._offsetX = width / 2; group._offsetY = height / 2; group._fixedWidth = !!options.width; this._place(group, x - width / 2, y - height / 2);
+      return group;
     }
-    text(id, x, y, str, o = {}) {
-      const g = mk('g', { class: 'tw' }, this._p(o)); this._xy(g, x, y);
-      const t = mk('text', { x: 0, y: 0, 'text-anchor': o.anchor || 'start', class: (o.cls || '') + (o.halo ? ' lbl' : '') }, g);
-      if (o.size) t.style.fontSize = o.size + 'px';
-      if (o.c) t.style.fill = `var(--${o.c})`;
-      setText(t, str, o.lh || (o.size || 14) * 1.3); g.txt = t;
-      if (o.op != null) g.style.opacity = o.op;
-      return this._reg(id, g);
+    text(id, x, y, content, options = {}) {
+      const group = makeElement('g', { class: 'animated' }, this._parentOf(options)); this._place(group, x, y);
+      const textElement = makeElement('text', { x: 0, y: 0, 'text-anchor': options.anchor || 'start', class: (options.className || '') + (options.halo ? ' halo' : '') }, group);
+      if (options.size) textElement.style.fontSize = options.size + 'px';
+      if (options.color) textElement.style.fill = `var(--${options.color})`;
+      setText(textElement, content, options.lineHeight || (options.size || 14) * 1.3); group.textElement = textElement;
+      if (options.opacity != null) group.style.opacity = options.opacity;
+      return this._register(id, group);
     }
-    arrow(id, pts, o = {}) {
-      const d = 'M' + pts.map(p => p.join(',')).join(' L');
-      const p = mk('path', { d, class: 'ar' + (o.cls ? ' ' + o.cls : ''), 'marker-end': o.head === false ? null : HEAD[''] }, this._p(o));
-      p._head = o.head !== false;
-      if (o.op != null) p.style.opacity = o.op;
-      this._reg(id, p);
-      if (o.label) {
-        const [lx, ly] = o.at || mid(pts);
-        this.text(id + '_l', lx, ly, o.label, { anchor: o.anchor || 'middle', size: o.size || 12, cls: 't-mute', halo: true, op: o.op, parent: o.parent });
-        p._lbl = id + '_l';
+    arrow(id, points, options = {}) {
+      const pathData = 'M' + points.map(point => point.join(',')).join(' L');
+      const path = makeElement('path', { d: pathData, class: 'arrow' + (options.className ? ' ' + options.className : ''), 'marker-end': options.head === false ? null : ARROWHEAD[''] }, this._parentOf(options));
+      path._hasHead = options.head !== false;
+      if (options.opacity != null) path.style.opacity = options.opacity;
+      this._register(id, path);
+      if (options.label) {
+        const [labelX, labelY] = options.at || longestSegmentMiddle(points);
+        this.text(id + 'Label', labelX, labelY, options.label, { anchor: options.anchor || 'middle', size: options.size || 12, className: 'text-muted', halo: true, opacity: options.opacity, parent: options.parent });
+        path._labelId = id + 'Label';
       }
-      return p;
+      return path;
     }
-    bar(id, x, y, w, h, o = {}) {
-      const g = mk('g', { class: 'bar tw' }, this._p(o)); this._xy(g, x, y);
-      if (o.track !== false) mk('rect', { class: 'tr', width: w, height: h, rx: o.rx ?? 3 }, g);
-      const f = mk('rect', { class: 'fl', width: w, height: h, rx: o.rx ?? 3 }, g);
-      f.style.fill = `var(--${o.c || 'cob'})`; f.style.transform = `scaleX(${o.f ?? 0})`; g.fl = f;
-      if (o.op != null) g.style.opacity = o.op;
-      return this._reg(id, g);
+    bar(id, x, y, width, height, options = {}) {
+      const group = makeElement('g', { class: 'bar animated' }, this._parentOf(options)); this._place(group, x, y);
+      if (options.track !== false) makeElement('rect', { class: 'track', width: width, height: height, rx: options.rx ?? 3 }, group);
+      const fillRectangle = makeElement('rect', { class: 'fill', width: width, height: height, rx: options.rx ?? 3 }, group);
+      fillRectangle.style.fill = `var(--${options.color || 'cobalt'})`; fillRectangle.style.transform = `scaleX(${options.fraction ?? 0})`; group.fillRectangle = fillRectangle;
+      if (options.opacity != null) group.style.opacity = options.opacity;
+      return this._register(id, group);
     }
     // ---- state setters (instant while replaying earlier steps, animated for the current step) ----
-    each(x, fn) { (Array.isArray(x) ? x : [x]).forEach(i => { const e = this.$(i); if (e) fn(e); else warns.push('missing ' + i); }); }
-    show(x, on = true) { this.each(x, e => { const v = on === true ? 1 : on === false ? 0 : on; e.style.opacity = v; if (e._lbl) this.el[e._lbl].style.opacity = v; }); }
-    hide(x) { this.show(x, false); }
-    dim(x, on = true) { this.show(x, on ? 0.25 : 1); }
-    at(x, px, py) { this.each(x, e => this._xy(e, e._cx ? px - e._ox : px, e._cx ? py - e._oy : py)); }
-    shift(x, dx, dy) { this.each(x, e => this._xy(e, e._x + dx, e._y + dy)); }
-    color(x, c) { this.each(x, e => e.style.setProperty('--c', `var(--${c})`)); }
-    v(x, variant) { this.each(x, e => { e.classList.remove('n', 't', 's', 'g'); e.classList.add(variant); }); }
-    paint(x, variant, c) { this.v(x, variant); if (c) this.color(x, c); }
-    on(x, state = true) {
-      this.each(x, e => {
-        if (e.tagName === 'path') {
-          const s = state === true ? 'on' : state || '';
-          e.classList.remove('on', 'hot', 'ok'); if (s) e.classList.add(s);
-          if (e._head) e.setAttribute('marker-end', HEAD[s] || HEAD['']);
-        } else e.classList.toggle('hl', !!state);
+    each(target, callback) { (Array.isArray(target) ? target : [target]).forEach(item => { const element = this.resolve(item); if (element) callback(element); else warnings.push('missing ' + item); }); }
+    show(target, visible = true) { this.each(target, element => { const opacity = visible === true ? 1 : visible === false ? 0 : visible; element.style.opacity = opacity; if (element._labelId) this.elements[element._labelId].style.opacity = opacity; }); }
+    hide(target) { this.show(target, false); }
+    dim(target, dimmed = true) { this.show(target, dimmed ? 0.25 : 1); }
+    at(target, x, y) { this.each(target, element => this._place(element, element._centered ? x - element._offsetX : x, element._centered ? y - element._offsetY : y)); }
+    shift(target, deltaX, deltaY) { this.each(target, element => this._place(element, element._x + deltaX, element._y + deltaY)); }
+    color(target, color) { this.each(target, element => element.style.setProperty('--color', `var(--${color})`)); }
+    variant(target, variant) { this.each(target, element => { element.classList.remove('neutral', 'tint', 'solid', 'ghost'); element.classList.add(variant); }); }
+    paint(target, variant, color) { this.variant(target, variant); if (color) this.color(target, color); }
+    on(target, state = true) {
+      this.each(target, element => {
+        if (element.tagName === 'path') {
+          const className = state === true ? 'on' : state || '';
+          element.classList.remove('on', 'hot', 'success'); if (className) element.classList.add(className);
+          if (element._hasHead) element.setAttribute('marker-end', ARROWHEAD[className] || ARROWHEAD['']);
+        } else element.classList.toggle('highlighted', !!state);
       });
     }
-    hl(list) { for (const e of this.hls) e.classList.remove('hl'); this.hls.clear(); this.each(list || [], e => { e.classList.add('hl'); this.hls.add(e); }); }
-    label(x, str) {
-      this.each(x, e => {
-        const t = e.txt || e; const fs = parseFloat(t.style.fontSize) || 14; setText(t, str, fs * 1.25);
-        if (e._cx && !e._fixw) {
-          const r = e.querySelector('rect'), w = Math.max(26, measure(str, fs) + 18), cx = e._x + e._ox;
-          r.setAttribute('width', w); t.setAttribute('x', w / 2); e._ox = w / 2; this._xy(e, cx - w / 2, e._y);
+    highlight(list) { for (const element of this.highlighted) element.classList.remove('highlighted'); this.highlighted.clear(); this.each(list || [], element => { element.classList.add('highlighted'); this.highlighted.add(element); }); }
+    label(target, text) {
+      this.each(target, element => {
+        const textElement = element.textElement || element; const fontSize = parseFloat(textElement.style.fontSize) || 14; setText(textElement, text, fontSize * 1.25);
+        if (element._centered && !element._fixedWidth) {
+          const rectangle = element.querySelector('rect'), width = Math.max(26, measure(text, fontSize) + 18), centerX = element._x + element._offsetX;
+          rectangle.setAttribute('width', width); textElement.setAttribute('x', width / 2); element._offsetX = width / 2; this._place(element, centerX - width / 2, element._y);
         }
       });
     }
-    fill(x, f) { this.each(x, e => { e.fl.style.transform = `scaleX(${f})`; }); }
-    barc(x, c) { this.each(x, e => { e.fl.style.fill = `var(--${c})`; }); }
-    move(x, pts, dur = 1000, delay = 0) {
-      this.each(x, e => {
-        const P = pts.map(p => e._cx ? [p[0] - e._ox, p[1] - e._oy] : p), last = P[P.length - 1];
-        if (this.instant || RM) { this._xy(e, last[0], last[1]); return; }
-        const all = [[e._x, e._y], ...P]; let tot = 0; const ds = [0];
-        for (let i = 1; i < all.length; i++) { tot += Math.hypot(all[i][0] - all[i - 1][0], all[i][1] - all[i - 1][1]); ds.push(tot); }
-        const frames = all.map((p, i) => ({ transform: `translate(${p[0]}px,${p[1]}px)`, offset: tot ? ds[i] / tot : i / (all.length - 1) }));
-        e.style.transition = 'opacity .5s ease'; this._xy(e, last[0], last[1]);
-        const an = e.animate(frames, { duration: dur, delay, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'backwards' });
-        this.anims.push(an); an.onfinish = () => { e.style.transition = ''; };
+    fill(target, fraction) { this.each(target, element => { element.fillRectangle.style.transform = `scaleX(${fraction})`; }); }
+    barColor(target, color) { this.each(target, element => { element.fillRectangle.style.fill = `var(--${color})`; }); }
+    move(target, points, duration = 1000, delay = 0) {
+      this.each(target, element => {
+        const offsetPoints = points.map(point => element._centered ? [point[0] - element._offsetX, point[1] - element._offsetY] : point), last = offsetPoints[offsetPoints.length - 1];
+        if (this.instant || REDUCED_MOTION) { this._place(element, last[0], last[1]); return; }
+        const path = [[element._x, element._y], ...offsetPoints]; let total = 0; const distances = [0];
+        for (let index = 1; index < path.length; index++) { total += Math.hypot(path[index][0] - path[index - 1][0], path[index][1] - path[index - 1][1]); distances.push(total); }
+        const frames = path.map((point, index) => ({ transform: `translate(${point[0]}px,${point[1]}px)`, offset: total ? distances[index] / total : index / (path.length - 1) }));
+        element.style.transition = 'opacity .5s ease'; this._place(element, last[0], last[1]);
+        const animation = element.animate(frames, { duration: duration, delay, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'backwards' });
+        this.animations.push(animation); animation.onfinish = () => { element.style.transition = ''; };
       });
     }
-    ping(x, c = 'cob', delay = 0) {
-      if (this.instant || RM) return;
-      this.each(x, e => {
-        if (e._w == null) return;
-        const r = mk('rect', { x: e._x, y: e._y, width: e._w, height: e._h, rx: 8, class: 'pz' }, this.root);
-        r.style.fill = 'none'; r.style.stroke = `var(--${c})`; r.style.strokeWidth = 3; r.style.opacity = 0;
-        const an = r.animate([{ transform: 'scale(1)', opacity: 0.9 }, { transform: 'scale(1.16)', opacity: 0 }], { duration: 900, delay, easing: 'ease-out' });
-        this.anims.push(an); an.onfinish = () => r.remove();
+    ping(target, color = 'cobalt', delay = 0) {
+      if (this.instant || REDUCED_MOTION) return;
+      this.each(target, element => {
+        if (element._width == null) return;
+        const ring = makeElement('rect', { x: element._x, y: element._y, width: element._width, height: element._height, rx: 8, class: 'ping' }, this.root);
+        ring.style.fill = 'none'; ring.style.stroke = `var(--${color})`; ring.style.strokeWidth = 3; ring.style.opacity = 0;
+        const animation = ring.animate([{ transform: 'scale(1)', opacity: 0.9 }, { transform: 'scale(1.16)', opacity: 0 }], { duration: 900, delay, easing: 'ease-out' });
+        this.animations.push(animation); animation.onfinish = () => ring.remove();
       });
     }
-    flow(x, ms = 2600) { if (this.instant || RM) return; this.each(x, e => { e.classList.add('flow'); this.after(ms, () => e.classList.remove('flow')); }); }
-    after(ms, fn) { if (this.instant || RM) { fn(); return; } this.timers.push(setTimeout(() => { try { fn(); } catch (err) { console.error(err); } }, ms)); }
-    kill() { this.timers.forEach(clearTimeout); this.timers = []; this.anims.forEach(a => { try { a.cancel(); } catch (e) { } }); this.anims = []; }
+    flow(target, milliseconds = 2600) { if (this.instant || REDUCED_MOTION) return; this.each(target, element => { element.classList.add('flow'); this.after(milliseconds, () => element.classList.remove('flow')); }); }
+    after(milliseconds, callback) { if (this.instant || REDUCED_MOTION) { callback(); return; } this.timers.push(setTimeout(() => { try { callback(); } catch (error) { console.error(error); } }, milliseconds)); }
+    kill() { this.timers.forEach(clearTimeout); this.timers = []; this.animations.forEach(animation => { try { animation.cancel(); } catch (error) { } }); this.animations = []; }
   }
-  return { chapter, add, chapters, Stage, mk, warns, RM, measure };
+  return { chapter, add, chapters, Stage, makeElement, warnings, REDUCED_MOTION, measure };
 })();

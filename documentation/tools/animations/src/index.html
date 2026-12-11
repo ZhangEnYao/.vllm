@@ -14,16 +14,16 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
-<marker id="vxah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--grey)"/></marker>
-<marker id="vxahOn" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--cob)"/></marker>
-<marker id="vxahHot" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--hot)"/></marker>
-<marker id="vxahOk" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ok)"/></marker>
+<marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--grey)"/></marker>
+<marker id="arrowhead-on" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--cobalt)"/></marker>
+<marker id="arrowhead-hot" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--hot)"/></marker>
+<marker id="arrowhead-success" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--success)"/></marker>
 </defs></svg>
 <header class="strip"><div class="wrap">
 <h1>vLLM 動畫圖解</h1>
 <p>把 vLLM 的核心機制畫成逐步播放的示意圖：點右側任一步可跳轉，捲到場景時自動播放一次。圖中數量與比例皆為示意，版本為首發正式版；完整說明見〈<a href="https://claude.ai/artifact/L1gM1ycXSzaN3vZemxjhNa">vLLM 架構全解與 Feature × Release 盤點</a>〉。</p>
 </div></header>
-<nav class="toc" aria-label="章節"><div class="wrap" id="toc"></div></nav>
+<nav class="table-of-contents" aria-label="章節"><div class="wrap" id="table-of-contents"></div></nav>
 <main id="main"></main>
 <footer><div class="wrap">依 vLLM main @ 0af4466（2026-12-09）的程式碼繪製；最新正式版為 v0.35.0。示意圖省略了錯誤處理與少數分支，細節以文件與原始碼為準。</div></footer>
 <script>

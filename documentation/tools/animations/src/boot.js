@@ -1,134 +1,140 @@
-/* Page runner: builds chapters/scenes, step lists, controls, autoplay, hash routing, test/shot modes. */
+/* Page runner: builds chapters/scenes, step lists, controls, autoplay, hash routing, test/screenshot modes. */
 {
-  const { Stage, mk, warns, RM } = VA;
-  const chapters = VA.chapters.filter(c => c.scenes.length);
+  const { Stage, makeElement, warnings, REDUCED_MOTION } = Animations;
+  const chapters = Animations.chapters.filter(chapter => chapter.scenes.length);
+  // Old anchor -> current anchor, inlined by build.py from renamed-anchors.json so that old links still work.
+  const RENAMED_ANCHORS = /*RENAMED_ANCHORS*/ {};
   const ICON = {
-    prev: '<path d="M14.5 5 7.5 12l7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    previous: '<path d="M14.5 5 7.5 12l7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
     next: '<path d="m9.5 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
     play: '<path d="M7.5 4.8v14.4L19 12z" fill="currentColor"/>',
     pause: '<path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" fill="currentColor"/>',
     replay: '<path d="M5 12a7 7 0 1 0 2.05-4.95M5 4.6v4.2h4.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
   };
-  const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
-  const main = document.getElementById('main'), toc = document.getElementById('toc');
-  const all = [];
-  toc.innerHTML = chapters.map(c => `<a href="#${c.id}">${c.title}</a>`).join('');
-  main.innerHTML = chapters.map(c => `
-    <section class="chap" id="${c.id}" aria-labelledby="${c.id}-h"><div class="wrap"><h2 id="${c.id}-h">${c.title}</h2>${c.lead ? `<p>${c.lead}</p>` : ''}</div></section>
-    ${c.scenes.map(s => `
-    <section class="scene" id="${s.id}" aria-labelledby="${s.id}-h"><div class="wrap">
-      <h3 id="${s.id}-h">${s.title}</h3>${s.lead ? `<p class="lead">${s.lead}</p>` : ''}
-      <div class="sb">
-        <div class="stagecol">
-          <div class="stage"><svg class="vx" viewBox="0 0 ${s.w || 800} ${s.h}" role="img" aria-label="${s.alt || s.title}"></svg></div>
-          <div class="ctrl">
-            <button type="button" data-a="replay" aria-label="從頭播放">${ico('replay')}</button>
-            <button type="button" data-a="prev" aria-label="上一步">${ico('prev')}</button>
-            <button type="button" data-a="play" class="pp" aria-label="播放">${ico('play')}</button>
-            <button type="button" data-a="next" aria-label="下一步">${ico('next')}</button>
-            <span class="cnt" aria-live="polite"></span>
-            <span class="dots">${s.steps.map(() => '<i></i>').join('')}</span>
+  const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+  const main = document.getElementById('main'), tableOfContents = document.getElementById('table-of-contents');
+  const allScenes = [];
+  tableOfContents.innerHTML = chapters.map(chapter => `<a href="#${chapter.id}">${chapter.title}</a>`).join('');
+  main.innerHTML = chapters.map(chapter => `
+    <section class="chapter" id="${chapter.id}" aria-labelledby="${chapter.id}-heading"><div class="wrap"><h2 id="${chapter.id}-heading">${chapter.title}</h2>${chapter.lead ? `<p>${chapter.lead}</p>` : ''}</div></section>
+    ${chapter.scenes.map(scene => `
+    <section class="scene" id="${scene.id}" aria-labelledby="${scene.id}-heading"><div class="wrap">
+      <h3 id="${scene.id}-heading">${scene.title}</h3>${scene.lead ? `<p class="lead">${scene.lead}</p>` : ''}
+      <div class="scene-body">
+        <div class="stage-column">
+          <div class="stage"><svg class="schematic" viewBox="0 0 ${scene.width || 800} ${scene.height}" role="img" aria-label="${scene.alternativeText || scene.title}"></svg></div>
+          <div class="controls">
+            <button type="button" data-action="replay" aria-label="從頭播放">${icon('replay')}</button>
+            <button type="button" data-action="previous" aria-label="上一步">${icon('previous')}</button>
+            <button type="button" data-action="play" class="play-pause" aria-label="播放">${icon('play')}</button>
+            <button type="button" data-action="next" aria-label="下一步">${icon('next')}</button>
+            <span class="counter" aria-live="polite"></span>
+            <span class="dots">${scene.steps.map(() => '<i></i>').join('')}</span>
           </div>
-          ${s.ver && s.ver.length ? `<ul class="vers" aria-label="相關功能首發版本">${s.ver.map(v => `<li>${v[0]} <b>${v[1]}</b>${v[2] ? ` ${v[2]}` : ''}</li>`).join('')}</ul>` : ''}
-          ${s.note ? `<p class="note">${s.note}</p>` : ''}
+          ${scene.versions && scene.versions.length ? `<ul class="versions" aria-label="相關功能首發版本">${scene.versions.map(version => `<li>${version[0]} <b>${version[1]}</b>${version[2] ? ` ${version[2]}` : ''}</li>`).join('')}</ul>` : ''}
+          ${scene.note ? `<p class="note">${scene.note}</p>` : ''}
         </div>
-        <ol class="steps">${s.steps.map((st, i) => `<li><button type="button" data-k="${i}"><b>${st.t}</b><span>${st.d}</span></button></li>`).join('')}</ol>
+        <ol class="steps">${scene.steps.map((step, index) => `<li><button type="button" data-step-index="${index}"><b>${step.title}</b><span>${step.description}</span></button></li>`).join('')}</ol>
       </div>
     </div></section>`).join('')}`).join('');
 
-  for (const c of chapters) for (const s of c.scenes) {
-    const sec = document.getElementById(s.id);
-    Object.assign(s, { sec, svg: sec.querySelector('svg'), lis: [...sec.querySelectorAll('.steps li')], dots: [...sec.querySelectorAll('.dots i')], cnt: sec.querySelector('.cnt'), pp: sec.querySelector('.pp'), k: 0, playing: false, touched: false });
-    all.push(s);
-    sec.querySelector('.ctrl').addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return; s.touched = true;
-      const a = b.dataset.a;
-      if (a === 'play') { s.playing ? pause(s) : play(s); }
-      else if (a === 'replay') { render(s, 0, true); play(s); }
-      else if (a === 'prev') { pause(s); if (s.k > 0) render(s, s.k - 1, true); }
-      else if (a === 'next') { pause(s); if (s.k < s.steps.length - 1) render(s, s.k + 1, true); }
+  for (const chapter of chapters) for (const scene of chapter.scenes) {
+    const section = document.getElementById(scene.id);
+    Object.assign(scene, { section, svg: section.querySelector('svg'), listItems: [...section.querySelectorAll('.steps li')], dots: [...section.querySelectorAll('.dots i')], counter: section.querySelector('.counter'), playPauseButton: section.querySelector('.play-pause'), stepIndex: 0, playing: false, touched: false });
+    allScenes.push(scene);
+    section.querySelector('.controls').addEventListener('click', event => {
+      const button = event.target.closest('button'); if (!button) return; scene.touched = true;
+      const action = button.dataset.action;
+      if (action === 'play') { scene.playing ? pause(scene) : play(scene); }
+      else if (action === 'replay') { render(scene, 0, true); play(scene); }
+      else if (action === 'previous') { pause(scene); if (scene.stepIndex > 0) render(scene, scene.stepIndex - 1, true); }
+      else if (action === 'next') { pause(scene); if (scene.stepIndex < scene.steps.length - 1) render(scene, scene.stepIndex + 1, true); }
     });
-    sec.querySelector('.steps').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; s.touched = true; pause(s); render(s, +b.dataset.k, true); });
-    sec.addEventListener('keydown', e => {
-      if (e.target.closest('input,textarea')) return;
-      if (e.key === 'ArrowRight' && s.k < s.steps.length - 1) { pause(s); render(s, s.k + 1, true); e.preventDefault(); }
-      if (e.key === 'ArrowLeft' && s.k > 0) { pause(s); render(s, s.k - 1, true); e.preventDefault(); }
+    section.querySelector('.steps').addEventListener('click', event => { const button = event.target.closest('button'); if (!button) return; scene.touched = true; pause(scene); render(scene, +button.dataset.stepIndex, true); });
+    section.addEventListener('keydown', event => {
+      if (event.target.closest('input,textarea')) return;
+      if (event.key === 'ArrowRight' && scene.stepIndex < scene.steps.length - 1) { pause(scene); render(scene, scene.stepIndex + 1, true); event.preventDefault(); }
+      if (event.key === 'ArrowLeft' && scene.stepIndex > 0) { pause(scene); render(scene, scene.stepIndex - 1, true); event.preventDefault(); }
     });
   }
 
-  function ui(s) {
-    s.lis.forEach((li, i) => { li.classList.toggle('on', i === s.k); li.classList.toggle('done', i < s.k); });
-    s.dots.forEach((d, i) => d.classList.toggle('on', i <= s.k));
-    s.cnt.textContent = `${s.k + 1} / ${s.steps.length}`;
-    s.pp.innerHTML = ico(s.playing ? 'pause' : 'play');
-    s.pp.setAttribute('aria-label', s.playing ? '暫停' : '播放');
+  function updateControls(scene) {
+    scene.listItems.forEach((item, index) => { item.classList.toggle('on', index === scene.stepIndex); item.classList.toggle('done', index < scene.stepIndex); });
+    scene.dots.forEach((dot, index) => dot.classList.toggle('on', index <= scene.stepIndex));
+    scene.counter.textContent = `${scene.stepIndex + 1} / ${scene.steps.length}`;
+    scene.playPauseButton.innerHTML = icon(scene.playing ? 'pause' : 'play');
+    scene.playPauseButton.setAttribute('aria-label', scene.playing ? '暫停' : '播放');
   }
-  function render(s, k, animate) {
-    if (s.S) s.S.kill();
-    clearTimeout(s.timer);
-    if (s.root) s.root.remove();
-    s.root = mk('g', null, s.svg);
-    const S = new Stage(s.svg, s.root, s.w || 800, s.h); s.S = S;
-    s.svg.classList.add('instant'); S.instant = true;
-    s.build(S);
-    for (let i = 0; i < k; i++) s.steps[i].do && s.steps[i].do(S);
-    s.k = k; ui(s);
-    if (!animate || RM) { s.steps[k].do && s.steps[k].do(S); s.svg.getBoundingClientRect(); s.svg.classList.remove('instant'); S.instant = false; return; }
-    s.svg.getBoundingClientRect(); getComputedStyle(s.root).opacity;
-    s.svg.classList.remove('instant'); S.instant = false;
-    requestAnimationFrame(() => requestAnimationFrame(() => { if (s.S === S && s.steps[k].do) s.steps[k].do(S); }));
+  function render(scene, stepIndex, animate) {
+    if (scene.stage) scene.stage.kill();
+    clearTimeout(scene.timer);
+    if (scene.root) scene.root.remove();
+    scene.root = makeElement('g', null, scene.svg);
+    const stage = new Stage(scene.svg, scene.root, scene.width || 800, scene.height); scene.stage = stage;
+    scene.svg.classList.add('instant'); stage.instant = true;
+    scene.build(stage);
+    for (let index = 0; index < stepIndex; index++) scene.steps[index].do && scene.steps[index].do(stage);
+    scene.stepIndex = stepIndex; updateControls(scene);
+    if (!animate || REDUCED_MOTION) { scene.steps[stepIndex].do && scene.steps[stepIndex].do(stage); scene.svg.getBoundingClientRect(); scene.svg.classList.remove('instant'); stage.instant = false; return; }
+    scene.svg.getBoundingClientRect(); getComputedStyle(scene.root).opacity;
+    scene.svg.classList.remove('instant'); stage.instant = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (scene.stage === stage && scene.steps[stepIndex].do) scene.steps[stepIndex].do(stage); }));
   }
-  const dwell = st => (st.ms || 1500) + Math.min(9000, Math.max(3000, (st.t + st.d).replace(/<[^>]+>/g, '').length * 62));
-  function play(s) {
-    if (s.k >= s.steps.length - 1) render(s, 0, true);
-    s.playing = true; ui(s); tick(s);
+  const dwell = step => (step.milliseconds || 1500) + Math.min(9000, Math.max(3000, (step.title + step.description).replace(/<[^>]+>/g, '').length * 62));
+  function play(scene) {
+    if (scene.stepIndex >= scene.steps.length - 1) render(scene, 0, true);
+    scene.playing = true; updateControls(scene); tick(scene);
   }
-  function tick(s) {
-    clearTimeout(s.timer); if (!s.playing) return;
-    s.timer = setTimeout(() => {
-      if (!s.playing) return;
-      if (s.k < s.steps.length - 1) { render(s, s.k + 1, true); tick(s); } else { s.playing = false; ui(s); }
-    }, dwell(s.steps[s.k]));
+  function tick(scene) {
+    clearTimeout(scene.timer); if (!scene.playing) return;
+    scene.timer = setTimeout(() => {
+      if (!scene.playing) return;
+      if (scene.stepIndex < scene.steps.length - 1) { render(scene, scene.stepIndex + 1, true); tick(scene); } else { scene.playing = false; updateControls(scene); }
+    }, dwell(scene.steps[scene.stepIndex]));
   }
-  function pause(s) { s.playing = false; clearTimeout(s.timer); ui(s); }
+  function pause(scene) { scene.playing = false; clearTimeout(scene.timer); updateControls(scene); }
 
-  const qs = new URLSearchParams(location.search);
-  if (qs.get('test')) {
-    const out = { errors: [], warns: [], overflow: [], overlap: [] };
-    for (const s of all) for (let k = 0; k < s.steps.length; k++) {
-      try { render(s, k, false); } catch (e) { out.errors.push(`${s.id}:${k} ${e.message}`); continue; }
-      const box = s.svg.getBoundingClientRect(), sx = box.width / (s.w || 800);
-      const vis = [...s.svg.querySelectorAll('text')].filter(t => {
-        if (!t.textContent.trim()) return false;
-        for (let p = t; p && p !== s.svg; p = p.parentNode) if (parseFloat(getComputedStyle(p).opacity) < 0.05) return false;
+  const query = new URLSearchParams(location.search);
+  if (query.get('test')) {
+    const report = { errors: [], warnings: [], overflow: [], overlap: [] };
+    for (const scene of allScenes) for (let stepIndex = 0; stepIndex < scene.steps.length; stepIndex++) {
+      try { render(scene, stepIndex, false); } catch (error) { report.errors.push(`${scene.id}:${stepIndex} ${error.message}`); continue; }
+      const box = scene.svg.getBoundingClientRect(), scale = box.width / (scene.width || 800);
+      const visible = [...scene.svg.querySelectorAll('text')].filter(text => {
+        if (!text.textContent.trim()) return false;
+        for (let node = text; node && node !== scene.svg; node = node.parentNode) if (parseFloat(getComputedStyle(node).opacity) < 0.05) return false;
         return true;
-      }).map(t => ({ t, r: t.getBoundingClientRect() }));
-      for (const { t, r } of vis) if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1) out.overflow.push(`${s.id}:${k} "${t.textContent}"`);
-      for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
-        const a = vis[i].r, b = vis[j].r, w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-        if (w > 2 * sx && h > 3 * sx) out.overlap.push(`${s.id}:${k} "${vis[i].t.textContent}" x "${vis[j].t.textContent}"`);
+      }).map(text => ({ text, rectangle: text.getBoundingClientRect() }));
+      for (const { text, rectangle } of visible) if (rectangle.left < box.left - 1 || rectangle.right > box.right + 1 || rectangle.top < box.top - 1 || rectangle.bottom > box.bottom + 1) report.overflow.push(`${scene.id}:${stepIndex} "${text.textContent}"`);
+      for (let first = 0; first < visible.length; first++) for (let second = first + 1; second < visible.length; second++) {
+        const firstRectangle = visible[first].rectangle, secondRectangle = visible[second].rectangle, overlapWidth = Math.min(firstRectangle.right, secondRectangle.right) - Math.max(firstRectangle.left, secondRectangle.left), overlapHeight = Math.min(firstRectangle.bottom, secondRectangle.bottom) - Math.max(firstRectangle.top, secondRectangle.top);
+        if (overlapWidth > 2 * scale && overlapHeight > 3 * scale) report.overlap.push(`${scene.id}:${stepIndex} "${visible[first].text.textContent}" x "${visible[second].text.textContent}"`);
       }
     }
-    out.warns = [...new Set(warns)];
-    const pre = document.createElement('pre'); pre.id = 'testout'; pre.textContent = JSON.stringify(out, null, 1); document.body.prepend(pre);
-  } else if (qs.get('shot')) {
-    const [id, k] = qs.get('shot').split(':');
-    document.body.classList.add('shot');
-    for (const s of all) if (s.id !== id) s.sec.style.display = 'none'; else render(s, Math.min(+k || 0, s.steps.length - 1), false);
-    document.querySelectorAll('.chap,.strip,.toc,footer').forEach(e => e.style.display = 'none');
+    report.warnings = [...new Set(warnings)];
+    const output = document.createElement('pre'); output.id = 'test-output'; output.textContent = JSON.stringify(report, null, 1); document.body.prepend(output);
+  } else if (query.get('screenshot')) {
+    const [sceneId, stepText] = query.get('screenshot').split(':');
+    document.body.classList.add('screenshot');
+    for (const scene of allScenes) if (scene.id !== sceneId) scene.section.style.display = 'none'; else render(scene, Math.min(+stepText || 0, scene.steps.length - 1), false);
+    document.querySelectorAll('.chapter,.strip,.table-of-contents,footer').forEach(element => element.style.display = 'none');
   } else {
-    for (const s of all) render(s, 0, false);
-    if (!RM && 'IntersectionObserver' in window) {
-      const io = new IntersectionObserver(es => {
-        for (const en of es) {
-          const s = all.find(x => x.svg === en.target); if (!s) continue;
-          if (en.isIntersecting && en.intersectionRatio >= 0.6) { if (!s.touched && !s.seen) { s.seen = true; play(s); } }
-          else if (s.playing && en.intersectionRatio < 0.2) pause(s);
+    for (const scene of allScenes) render(scene, 0, false);
+    if (!REDUCED_MOTION && 'IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          const scene = allScenes.find(candidate => candidate.svg === entry.target); if (!scene) continue;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) { if (!scene.touched && !scene.seen) { scene.seen = true; play(scene); } }
+          else if (scene.playing && entry.intersectionRatio < 0.2) pause(scene);
         }
       }, { threshold: [0, 0.2, 0.6] });
-      for (const s of all) io.observe(s.svg);
+      for (const scene of allScenes) observer.observe(scene.svg);
     }
-    const go = () => { const id = location.hash.slice(1); if (!id) return; const el = document.getElementById(id); if (el) el.scrollIntoView(); };
-    addEventListener('hashchange', go); go();
+    const scrollToHash = () => {
+      let id = location.hash.slice(1); if (!id) return;
+      if (Object.hasOwn(RENAMED_ANCHORS, id)) { id = RENAMED_ANCHORS[id]; try { history.replaceState(null, '', '#' + id); } catch (error) { } }
+      const element = document.getElementById(id); if (element) element.scrollIntoView();
+    };
+    addEventListener('hashchange', scrollToHash); scrollToHash();
   }
 }

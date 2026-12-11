@@ -1,21 +1,21 @@
 {
   // [column, band, name, chip label after arriving]
-  const ST = [
-    [0, 'A', 'HTTP 進入', 'JSON'], [1, 'A', 'Render', 'token ids'], [2, 'A', '組參數', '+ SamplingParams'], [3, 'A', '送進引擎', 'EngineCoreRequest'],
-    [3, 'B', '收件', 'Request'], [4, 'B', '排程', 'SchedulerOutput'], [5, 'B', '派工', 'SchedulerOutput'],
-    [5, 'C', '更新批次', 'input_ids'], [6, 'C', 'Forward', 'hidden states'], [7, 'C', 'Sampling', 'token'],
-    [7, 'B', '更新狀態', 'EngineCoreOutputs'], [7, 'A', 'Detokenize', 'SSE chunk'], [8, 'A', '結束', 'finished=True']
+  const STATIONS = [
+    [0, 'apiServer', 'HTTP 進入', 'JSON'], [1, 'apiServer', 'Render', 'token ids'], [2, 'apiServer', '組參數', '+ SamplingParams'], [3, 'apiServer', '送進引擎', 'EngineCoreRequest'],
+    [3, 'engineCore', '收件', 'Request'], [4, 'engineCore', '排程', 'SchedulerOutput'], [5, 'engineCore', '派工', 'SchedulerOutput'],
+    [5, 'worker', '更新批次', 'input_ids'], [6, 'worker', 'Forward', 'hidden states'], [7, 'worker', 'Sampling', 'token'],
+    [7, 'engineCore', '更新狀態', 'EngineCoreOutputs'], [7, 'apiServer', 'Detokenize', 'SSE chunk'], [8, 'apiServer', '結束', 'finished=True']
   ];
-  const BY = { A: 40, B: 180, C: 320 }, X = c => 12 + c * 87, CX = c => X(c) + 40;
-  const park = i => [CX(ST[i][0]), BY[ST[i][1]] + 60];
-  const go = i => S => {
-    if (i > 0) { S.paint('st' + (i - 1), 't', 'cob'); S.on('e' + i); }
-    S.paint('st' + i, 's', 'cob');
-    S.move('pk', [park(i)], 1000);
-    S.after(1050, () => S.label('pk', ST[i][3]));
-    if (i === 10) S.show('loop');
+  const BAND_Y = { apiServer: 40, engineCore: 180, worker: 320 }, COLUMN_X = column => 12 + column * 87, COLUMN_CENTER_X = column => COLUMN_X(column) + 40;
+  const park = stationIndex => [COLUMN_CENTER_X(STATIONS[stationIndex][0]), BAND_Y[STATIONS[stationIndex][1]] + 60];
+  const go = stationIndex => stage => {
+    if (stationIndex > 0) { stage.paint('station' + (stationIndex - 1), 'tint', 'cobalt'); stage.on('arrow' + stationIndex); }
+    stage.paint('station' + stationIndex, 'solid', 'cobalt');
+    stage.move('packet', [park(stationIndex)], 1000);
+    stage.after(1050, () => stage.label('packet', STATIONS[stationIndex][3]));
+    if (stationIndex === 10) stage.show('loop');
   };
-  const T = [
+  const STEP_TEXTS = [
     ['HTTP 進入', '<code>vllm serve</code> 的 FastAPI app 把 <code>POST /v1/chat/completions</code> 交給 <code>OpenAIServingChat.create_chat_completion</code>。'],
     ['Render', '<code>OnlineRenderer.render_chat</code> 套 chat template、tokenize、處理多模態（含 processor cache），並依 <code>--tool-call-parser</code>、<code>--reasoning-parser</code> 建立 parser。'],
     ['組參數', '<code>to_sampling_params()</code> 算出 <code>max_tokens</code> 等；請求可帶 <code>priority</code>、LoRA，router 也能用 header 指定 <code>data_parallel_rank</code>。'],
@@ -30,29 +30,29 @@
     ['Detokenize 與串流', '<code>OutputProcessor.process_outputs</code> 增量 detokenize、比對 stop string（命中就回頭 abort 引擎端）、算 logprobs；<code>chat_completion_stream_generator</code> 經 reasoning／tool parser 轉成 SSE chunk。'],
     ['結束', '最後一個輸出帶 <code>finished=True</code>。client 中途斷線時，<code>generate()</code> 被 cancel，觸發 abort 回收引擎端資源。']
   ];
-  VA.add({
-    ch: 'ch-arch', id: 'lifecycle', h: 412,
+  Animations.add({
+    chapter: 'chapter-architecture', id: 'lifecycle', height: 412,
     title: '一個 chat completion 請求走過的 13 站',
     lead: '以串流的 <code>POST /v1/chat/completions</code> 為例。圖中的小標籤是資料在每一站的樣子；每一站都對應一個可以照順序讀的函式。',
-    alt: '請求依序經過 API server 的 4 站、EngineCore 的 3 站、GPU worker 的 3 站，再經 EngineCore 與 API server 回到 client',
-    ver: [['Async scheduling', 'v0.10.0', '，v0.14.0 起預設'], ['Renderer 層', 'v0.15.0'], ['統一 Parser', 'v0.16.0']],
-    build(S) {
-      S.zone('zA', 6, 10, 788, 112, 'API server', 'zA');
-      S.zone('zB', 6, 150, 788, 112, 'EngineCore', 'zB');
-      S.zone('zC', 6, 290, 788, 112, 'GPU worker', 'zC');
-      for (let i = 1; i < ST.length; i++) {
-        const [c0, b0] = ST[i - 1], [c1, b1] = ST[i];
-        let pts;
-        if (b0 === b1) pts = [[X(c0) + 80, BY[b0] + 30], [X(c1) - 2, BY[b1] + 30]];
-        else if (BY[b1] > BY[b0]) pts = [[CX(c0), BY[b0] + 60], [CX(c1), BY[b1] - 2]];
-        else pts = [[CX(c0), BY[b0]], [CX(c1), BY[b1] + 62]];
-        const lab = { 4: ['ZMQ + msgpack', 140], 7: ['shm MessageQueue', 280], 10: ['ModelRunnerOutput', 280], 11: ['ZMQ', 140] }[i];
-        S.arrow('e' + i, pts, lab ? { label: lab[0], at: [CX(c1) + 8, lab[1]], anchor: 'start' } : {});
+    alternativeText: '請求依序經過 API server 的 4 站、EngineCore 的 3 站、GPU worker 的 3 站，再經 EngineCore 與 API server 回到 client',
+    versions: [['Async scheduling', 'v0.10.0', '，v0.14.0 起預設'], ['Renderer 層', 'v0.15.0'], ['統一 Parser', 'v0.16.0']],
+    build(stage) {
+      stage.zone('zoneApiServer', 6, 10, 788, 112, 'API server', 'zone-blue');
+      stage.zone('zoneEngineCore', 6, 150, 788, 112, 'EngineCore', 'zone-orange');
+      stage.zone('zoneWorker', 6, 290, 788, 112, 'GPU worker', 'zone-green');
+      for (let stationIndex = 1; stationIndex < STATIONS.length; stationIndex++) {
+        const [column0, band0] = STATIONS[stationIndex - 1], [column1, band1] = STATIONS[stationIndex];
+        let points;
+        if (band0 === band1) points = [[COLUMN_X(column0) + 80, BAND_Y[band0] + 30], [COLUMN_X(column1) - 2, BAND_Y[band1] + 30]];
+        else if (BAND_Y[band1] > BAND_Y[band0]) points = [[COLUMN_CENTER_X(column0), BAND_Y[band0] + 60], [COLUMN_CENTER_X(column1), BAND_Y[band1] - 2]];
+        else points = [[COLUMN_CENTER_X(column0), BAND_Y[band0]], [COLUMN_CENTER_X(column1), BAND_Y[band1] + 62]];
+        const arrowLabel = { 4: ['ZMQ + msgpack', 140], 7: ['shm MessageQueue', 280], 10: ['ModelRunnerOutput', 280], 11: ['ZMQ', 140] }[stationIndex];
+        stage.arrow('arrow' + stationIndex, points, arrowLabel ? { label: arrowLabel[0], at: [COLUMN_CENTER_X(column1) + 8, arrowLabel[1]], anchor: 'start' } : {});
       }
-      S.arrow('loop', [[640, 180], [640, 166], [400, 166], [400, 178]], { cls: 'dash', label: '每個新 token 重複 6～11', at: [520, 166], op: 0 });
-      ST.forEach(([c, b, name], i) => S.box('st' + i, X(c), BY[b], 80, 60, `${i + 1}\n${name}`, { size: 12.5 }));
-      S.chip('pk', ...park(0), ST[0][3]);
+      stage.arrow('loop', [[640, 180], [640, 166], [400, 166], [400, 178]], { className: 'dashed', label: '每個新 token 重複 6～11', at: [520, 166], opacity: 0 });
+      STATIONS.forEach(([column, band, name], stationIndex) => stage.box('station' + stationIndex, COLUMN_X(column), BAND_Y[band], 80, 60, `${stationIndex + 1}\n${name}`, { size: 12.5 }));
+      stage.chip('packet', ...park(0), STATIONS[0][3]);
     },
-    steps: T.map(([t, d], i) => ({ t, d, ms: 1300, do: go(i) }))
+    steps: STEP_TEXTS.map(([title, description], stationIndex) => ({ title, description, milliseconds: 1300, do: go(stationIndex) }))
   });
 }

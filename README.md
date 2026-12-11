@@ -21,6 +21,7 @@ documentation/
     architecture/page.html         頁面樣板
     architecture/widgets/*.jsx     文件裡兩張嵌入圖的原始碼（匯出時會被拿掉，由 wrap.py 畫回去）
     animations/                    動畫頁原始碼：src/（每個場景一個檔案，在 src/scenes/）、build.py、check.sh
+    animations/renamed-anchors.json  改過名的場景與章節錨點（舊 → 新）；build.py 把它放進頁面，讓舊連結（例如 #tp）轉到新錨點，wrap.py 用它改寫連到動畫頁的連結
 vllm/                              submodule：vllm-project/vllm
 ```
 
@@ -35,9 +36,9 @@ vllm/                              submodule：vllm-project/vllm
 
 ## 檢查動畫
 
-- `bash documentation/tools/animations/check.sh test`：建一份到 `documentation/tools/animations/dist/`，印出自動檢查結果（錯誤、文字溢出、文字重疊），四個陣列都是空的才算通過。
-- `bash documentation/tools/animations/check.sh shot <場景 id> <步驟>`：用 headless Chrome 截圖到 `documentation/tools/animations/shots/`。
-- `dist/` 裡的版本連到線上版文件，是發佈到 claude.ai 用的。`dist/` 和 `shots/` 不進版控。
+- `bash documentation/tools/animations/check.sh test`：建一份到 `documentation/tools/animations/distribution/`，印出自動檢查結果（錯誤、警告、文字溢出、文字重疊），四個陣列都是空的才算通過。多人同時檢查時，設 `ANIMATIONS_OUTPUT=distribution-<名稱>` 建到自己的資料夾。
+- `bash documentation/tools/animations/check.sh screenshot <場景 id> <步驟>`：用 headless Chrome 截圖到 `documentation/tools/animations/screenshots/`。
+- `distribution/` 裡的版本連到線上版文件，是發佈到 claude.ai 用的。`distribution*/` 和 `screenshots/` 不進版控。
 
 ## 查看文件依據的版本
 
